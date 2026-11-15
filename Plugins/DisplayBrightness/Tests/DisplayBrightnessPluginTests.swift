@@ -313,6 +313,55 @@ final class DisplayBrightnessPluginTests: XCTestCase {
         XCTAssertEqual(controller.brightnessWrites[1].value, 0.40, accuracy: 0.0001)
     }
 
+    func testShortcutAdjustmentShowsClampedHUDAndDismissesOnDeactivate() {
+        let controller = MockDisplayBrightnessController()
+        controller.snapshotValue = DisplayBrightnessSnapshot(
+            displays: [
+                makeBrightnessDisplay(id: 7, name: "Studio Display", brightness: 0.995)
+            ],
+            errorMessage: nil
+        )
+        let preferences = DisplayBrightnessShortcutPreferences(storage: DisplayBrightnessMemoryStorage())
+        preferences.targetMode = .followsMouse
+        let hudPresenter = MockDisplayBrightnessHUDPresenter()
+        let plugin = DisplayBrightnessPlugin(
+            controller: controller,
+            shortcutPreferences: preferences,
+            mouseDisplayIDProvider: { 7 },
+            hudPresenter: hudPresenter
+        )
+
+        plugin.handleShortcutEvent(id: "display-brightness.increase", phase: .pressed)
+
+        XCTAssertEqual(hudPresenter.shownEvents.count, 1)
+        XCTAssertEqual(hudPresenter.shownEvents.first?.displayID, 7)
+        XCTAssertEqual(hudPresenter.shownEvents.first?.displayName, "Studio Display")
+        XCTAssertEqual(hudPresenter.shownEvents.first?.brightness ?? -1, 1.0, accuracy: 0.0001)
+
+        plugin.deactivate(reason: .hostShutdown)
+        XCTAssertEqual(hudPresenter.dismissAllCount, 1)
+    }
+
+}
+
+@MainActor
+private final class MockDisplayBrightnessHUDPresenter: DisplayBrightnessHUDPresenting {
+    struct ShownEvent: Equatable {
+        let brightness: Double
+        let displayID: CGDirectDisplayID
+        let displayName: String?
+    }
+
+    private(set) var shownEvents: [ShownEvent] = []
+    private(set) var dismissAllCount = 0
+
+    func show(brightness: Double, displayID: CGDirectDisplayID, displayName: String?) {
+        shownEvents.append(ShownEvent(brightness: brightness, displayID: displayID, displayName: displayName))
+    }
+
+    func dismissAll() {
+        dismissAllCount += 1
+    }
 }
 
 @MainActor

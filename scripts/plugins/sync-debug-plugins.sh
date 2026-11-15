@@ -28,6 +28,7 @@ PRODUCTS_DIR=""
 OUTPUT_DIR=""
 INSTALL_DIR="$HOME/Library/Application Support/MacTools Dev/Plugins/Installed"
 SKIP_INSTALL=0
+PRUNE_UNLISTED=0
 PLUGIN_FILTERS=()
 
 while [[ $# -gt 0 ]]; do
@@ -65,6 +66,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip-install)
             SKIP_INSTALL=1
+            shift
+            ;;
+        --prune-unlisted)
+            PRUNE_UNLISTED=1
             shift
             ;;
         -h|--help)
@@ -525,7 +530,7 @@ if [[ ${#packages[@]} -eq 0 ]]; then
     exit 1
 fi
 
-if [[ "$plugin_filter_count" -eq 0 && "$SOURCE_IS_SINGLE_PLUGIN" -eq 0 ]]; then
+if [[ ( "$plugin_filter_count" -eq 0 || "$PRUNE_UNLISTED" == "1" ) && "$SOURCE_IS_SINGLE_PLUGIN" -eq 0 ]]; then
     for existing_package in "$PACKAGES_DIR"/*.mactoolsplugin(N/); do
         is_expected=0
         for package_path in "${packages[@]}"; do
@@ -568,7 +573,7 @@ if [[ "$synced_count" -gt 0 || "$removed_count" -gt 0 || ! -f "$CATALOG_PATH" ]]
 fi
 
 if [[ "$SKIP_INSTALL" != "1"
-    && "$plugin_filter_count" -eq 0
+    && ( "$plugin_filter_count" -eq 0 || "$PRUNE_UNLISTED" == "1" )
     && "$SOURCE_IS_SINGLE_PLUGIN" -eq 0 ]]; then
     quarantine_stale_installed_packages
 fi

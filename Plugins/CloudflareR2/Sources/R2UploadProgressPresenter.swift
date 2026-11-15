@@ -22,6 +22,52 @@ enum R2UploadNameGenerator {
         let pathExtension = (originalFileName as NSString).pathExtension
         return pathExtension.isEmpty ? stem : "\(stem).\(pathExtension)"
     }
+
+    /// Generates `<6-char-id>_<sanitizedName>.<ext>` for silent date-grouped uploads.
+    static func silentFileName(
+        for originalFileName: String,
+        uuid: UUID = UUID()
+    ) -> String {
+        let compactUUID = uuid.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let shortID = String(compactUUID.prefix(6))
+        let lowercasedName = originalFileName.lowercased()
+
+        if let compoundExtension = compoundArchiveExtensions.first(where: {
+            lowercasedName.hasSuffix($0)
+        }) {
+            let stemEnd = originalFileName.index(originalFileName.endIndex, offsetBy: -compoundExtension.count)
+            let rawStem = String(originalFileName[..<stemEnd])
+            let sanitizedStem = sanitizeStem(rawStem)
+            let suffix = originalFileName.suffix(compoundExtension.count)
+            return "\(shortID)_\(sanitizedStem)\(suffix)"
+        }
+
+        let nsName = originalFileName as NSString
+        let rawExtension = nsName.pathExtension
+        let rawStem = rawExtension.isEmpty ? originalFileName : nsName.deletingPathExtension
+        let sanitizedStem = sanitizeStem(rawStem)
+        let cleanExtension = rawExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleanExtension.isEmpty
+            ? "\(shortID)_\(sanitizedStem)"
+            : "\(shortID)_\(sanitizedStem).\(cleanExtension)"
+    }
+
+    private static func sanitizeStem(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replaced = trimmed
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: "_")
+        let filteredScalars = replaced.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let cleaned = String(String.UnicodeScalarView(filteredScalars))
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
+            return "file"
+        }
+        return String(cleaned.prefix(64))
+    }
 }
 
 enum R2UploadConflictResolution: Equatable {

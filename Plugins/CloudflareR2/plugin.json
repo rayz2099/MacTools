@@ -83,6 +83,34 @@
       "tr": "Nesne depolama",
       "zh-Hans": "对象存储",
       "zh-Hant": "物件儲存"
+    },
+    "action-upload-clipboard-title": {
+      "ar": "رفع صورة/ملف من الحافظة",
+      "de": "Bild/Datei aus der Zwischenablage hochladen",
+      "en": "Upload Clipboard Image/File",
+      "es": "Subir imagen/archivo del portapapeles",
+      "fr": "Envoyer l’image/le fichier du presse-papiers",
+      "ja": "クリップボードの画像/ファイルをアップロード",
+      "ko": "클립보드 이미지/파일 업로드",
+      "pt": "Enviar imagem/arquivo da área de transferência",
+      "ru": "Загрузить изображение/файл из буфера обмена",
+      "tr": "Panodaki Görseli/Dosyayı Karşıya Yükle",
+      "zh-Hans": "上传剪贴板图片/文件",
+      "zh-Hant": "上傳剪貼簿圖片/檔案"
+    },
+    "action-upload-clipboard-description": {
+      "ar": "ارفع الصور أو الملفات من الحافظة مباشرةً وانسخ الرابط العام.",
+      "de": "Bilder oder Dateien direkt aus der Zwischenablage hochladen und den öffentlichen Link kopieren.",
+      "en": "Upload images or files directly from the clipboard and copy the public link.",
+      "es": "Sube imágenes o archivos directamente desde el portapapeles y copia el enlace público.",
+      "fr": "Envoyez directement les images ou fichiers du presse-papiers et copiez le lien public.",
+      "ja": "クリップボード内の画像やファイルを直接アップロードして公開リンクをコピーします。",
+      "ko": "클립보드의 이미지나 파일을 바로 업로드하고 공개 링크를 복사합니다.",
+      "pt": "Envie imagens ou arquivos diretamente da área de transferência e copie o link público.",
+      "ru": "Напрямую загружайте изображения или файлы из буфера обмена и копируйте публичную ссылку.",
+      "tr": "Panodaki görselleri veya dosyaları doğrudan karşıya yükleyin ve herkese açık bağlantıyı kopyalayın.",
+      "zh-Hans": "直接上传剪贴板中的图片或文件并复制公开链接。",
+      "zh-Hant": "直接上傳剪貼簿中的圖片或檔案並複製公開連結。"
     }
   },
   "version": "2.2.0",
@@ -250,6 +278,31 @@
               "file"
             ],
             "systemImage": "icloud.and.arrow.up.fill",
+            "parameters": [],
+            "permissionIDs": [],
+            "risk": "safe",
+            "surfaces": [
+              "unified-search",
+              "global-shortcut",
+              "workflow",
+              "action-grid",
+              "trackpad-gesture",
+              "manual"
+            ],
+            "automaticEligible": false,
+            "externalInvocation": "unavailable"
+          },
+          {
+            "id": "upload-clipboard",
+            "title": "@productStrings.action-upload-clipboard-title",
+            "description": "@productStrings.action-upload-clipboard-description",
+            "keywords": [
+              "R2",
+              "S3",
+              "图床",
+              "剪贴板"
+            ],
+            "systemImage": "doc.on.clipboard",
             "parameters": [],
             "permissionIDs": [],
             "risk": "safe",

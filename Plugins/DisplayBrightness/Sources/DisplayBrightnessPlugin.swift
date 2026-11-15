@@ -28,100 +28,6 @@ private struct DisplayBrightnessPluginProvider: PluginProvider {
     }
 }
 
-enum DisplayBrightnessShortcutDirection: Equatable {
-    case decrease
-    case increase
-
-    var actionID: String {
-        switch self {
-        case .decrease:
-            return "display-brightness.decrease"
-        case .increase:
-            return "display-brightness.increase"
-        }
-    }
-
-    func title(localization: PluginLocalization) -> String {
-        switch self {
-        case .decrease:
-            return localization.string("shortcut.direction.decrease", defaultValue: "降低")
-        case .increase:
-            return localization.string("shortcut.direction.increase", defaultValue: "增加")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .decrease:
-            return "sun.min.fill"
-        case .increase:
-            return "sun.max.fill"
-        }
-    }
-
-    var multiplier: Double {
-        switch self {
-        case .decrease:
-            return -1
-        case .increase:
-            return 1
-        }
-    }
-}
-
-struct DisplayBrightnessShortcutAction: Equatable {
-    let id: String
-    let direction: DisplayBrightnessShortcutDirection
-    let targetDisplayIDs: [CGDirectDisplayID]
-}
-
-struct DisplayBrightnessShortcutAcceleration {
-    private var lastPressDateByActionID: [String: Date] = [:]
-    private var quickPressCountByActionID: [String: Int] = [:]
-
-    mutating func stepForPress(actionID: String, now: Date, fastTapWindow: TimeInterval = 0.48) -> Int {
-        let quickPressCount: Int
-        if let lastPressDate = lastPressDateByActionID[actionID],
-           now.timeIntervalSince(lastPressDate) <= fastTapWindow {
-            quickPressCount = min((quickPressCountByActionID[actionID] ?? 0) + 1, 9)
-        } else {
-            quickPressCount = 0
-        }
-
-        quickPressCountByActionID[actionID] = quickPressCount
-        lastPressDateByActionID[actionID] = now
-        return min(10, 1 + quickPressCount)
-    }
-
-    static func stepForHold(elapsed: TimeInterval, baseline: Int) -> Int {
-        let elapsedStep: Int
-        switch elapsed {
-        case ..<0.45:
-            elapsedStep = 1
-        case ..<0.9:
-            elapsedStep = 2
-        case ..<1.35:
-            elapsedStep = 3
-        case ..<1.8:
-            elapsedStep = 4
-        case ..<2.4:
-            elapsedStep = 6
-        case ..<3.2:
-            elapsedStep = 8
-        default:
-            elapsedStep = 10
-        }
-
-        return min(10, max(baseline, elapsedStep))
-    }
-}
-
-private struct DisplayBrightnessShortcutSession {
-    let id: UUID
-    let action: DisplayBrightnessShortcutAction
-    let task: Task<Void, Never>
-}
-
 @MainActor
 final class DisplayBrightnessPlugin:
     MacToolsPlugin, PluginShortcutEventHandling, DisplayTopologyRefreshing, PluginSettingsSearchProviding, PluginActionProviding {
@@ -133,7 +39,7 @@ final class DisplayBrightnessPlugin:
         ]
     }
 
-    private enum Constants {
+    enum Constants {
         static let setBrightnessActionID = "set-brightness"
         static let displayControlPrefix = "display."
         static let brightnessControlSuffix = ".brightness"
@@ -165,14 +71,15 @@ final class DisplayBrightnessPlugin:
     var requestPermissionGuidance: ((String) -> Void)?
     var shortcutBindingResolver: ((String) -> ShortcutBinding?)?
 
-    private var brightnessGeneration = UUID().uuidString
-    private var voiceTargetDisplays: [CGDirectDisplayID: DisplayInfo] = [:]
-    private let controller: DisplayBrightnessControlling
+    var brightnessGeneration = UUID().uuidString
+    var voiceTargetDisplays: [CGDirectDisplayID: DisplayInfo] = [:]
+    let controller: DisplayBrightnessControlling
     private let displayDisableCoordinator: any DisplayDisableCoordinating
     private let showsDisplayDisableControls: Bool
     private let shortcutPreferences: DisplayBrightnessShortcutPreferences
     private let mouseDisplayIDProvider: @MainActor () -> CGDirectDisplayID?
-    private let localization: PluginLocalization
+    private let hudPresenter: any DisplayBrightnessHUDPresenting
+    let localization: PluginLocalization
     private var isExpanded = false
     private var displayDisableActionTask: Task<Void, Never>?
     /// Where a display's slider sat, and its brightness, when it was switched off, so its greyed
@@ -187,7 +94,8 @@ final class DisplayBrightnessPlugin:
         displayDisableCoordinator: (any DisplayDisableCoordinating)? = nil,
         showsDisplayDisableControls: Bool = true,
         shortcutPreferences: DisplayBrightnessShortcutPreferences? = nil,
-        mouseDisplayIDProvider: @escaping @MainActor () -> CGDirectDisplayID? = DisplayBrightnessPlugin.currentMouseDisplayID
+        mouseDisplayIDProvider: @escaping @MainActor () -> CGDirectDisplayID? = DisplayBrightnessPlugin.currentMouseDisplayID,
+        hudPresenter: (any DisplayBrightnessHUDPresenting)? = nil
     ) {
         self.localization = localization
         self.controller = controller ?? DisplayBrightnessController(localization: localization)
@@ -202,6 +110,7 @@ final class DisplayBrightnessPlugin:
             storage: UserDefaultsPluginStorage(pluginID: "display-brightness")
         )
         self.mouseDisplayIDProvider = mouseDisplayIDProvider
+        self.hudPresenter = hudPresenter ?? DisplayBrightnessHUDPresenter()
         self.controller.onStateChange = { [weak self] in
             self?.onStateChange?()
         }
@@ -591,6 +500,7 @@ final class DisplayBrightnessPlugin:
         displayDisableActionTask?.cancel()
         displayDisableActionTask = nil
         stopAllShortcutActions()
+        hudPresenter.dismissAll()
         controller.cancelOutstandingWrites()
         displayDisableCoordinator.deactivate(restoringDisplays: reason.requiresStateCleanup)
     }
@@ -907,7 +817,11 @@ final class DisplayBrightnessPlugin:
     ) {
         let delta = Double(step) / 100 * action.direction.multiplier
         for display in displays(for: action.targetDisplayIDs) {
-            controller.setBrightness(display.brightness + delta, for: display.id, phase: phase)
+            let nextBrightness = display.brightness + delta
+            let clampedBrightness = min(max(nextBrightness, 0), 1)
+            controller.setBrightness(nextBrightness, for: display.id, phase: phase)
+            // Show non-activating OSD feedback for the target screen during shortcut steps.
+            hudPresenter.show(brightness: clampedBrightness, displayID: display.id, displayName: display.display.name)
         }
     }
 
@@ -1001,7 +915,7 @@ final class DisplayBrightnessPlugin:
         return displayID(for: screen)
     }
 
-    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+    static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
         guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
             return nil
         }
@@ -1009,7 +923,6 @@ final class DisplayBrightnessPlugin:
         return screenNumber.uint32Value
     }
 }
-
 
 extension DisplayBrightnessPlugin: PluginPortablePreferencesProviding,
     PluginPortablePreferencesRestorationReporting, PluginPersistentPreferencesChangeSignaling {
@@ -1025,99 +938,4 @@ extension DisplayBrightnessPlugin: PluginPortablePreferencesProviding,
         onStateChange?()
         return true
     }
-}
-
-
-extension DisplayBrightnessPlugin: PluginVoiceQueryProviding, PluginVoiceParameterizedActionProviding, PluginActionExposureProviding {
-    func exposurePolicy(for reference: ActionReference, on surface: ActionExposureSurface) -> ActionExposurePolicy {
-        // Shortcut increments use cursor/user-configured targets. Voice always resolves its explicit display first.
-        if surface.rawValue == "voice-control", Self.shortcutDirection(for: reference.key.actionID) != nil { return .excluded }
-        return .automatic
-    }
-    var voiceParameterizedActionIDs: Set<String> { [Constants.setBrightnessActionID] }
-    var voiceQueries: [PluginVoiceQuery] {
-        [.init(id: "display-state", title: metadata.title,
-               description: "Discover connected displays with fresh brightness observations, target generation and control method. Read again after a write to verify it.")]
-    }
-    private var voiceSetBrightnessDefinition: ActionDefinition {
-        .init(key: .init(providerID: metadata.id, actionID: Constants.setBrightnessActionID),
-              title: localization.string("action.set.title", defaultValue: "设置显示器亮度"),
-              description: localization.string("action.set.description", defaultValue: "将指定显示器调节到目标百分比"),
-              keywords: ["brightness", "display", "percent"], systemImage: "sun.max",
-              parameters: [.init(id: "display-id", title: "display-id", kind: .string, portability: .localOnly),
-                           .init(id: "generation", title: "generation", kind: .string, portability: .localOnly),
-                           .init(id: "percent", title: "percent", kind: .double)],
-              capabilities: [.foregroundInteractive, .background, .cancellable])
-    }
-    private func voiceBrightnessWriteResult(display: DisplayInfo, generation: String, requestedPercent: Double) async -> ActionExecutionResult {
-        @MainActor func targetStillMatches() -> Bool {
-            generation == brightnessGeneration && voiceTargetDisplays[display.id] == display
-                && controller.snapshot().displays.contains { $0.display == display }
-        }
-        guard targetStillMatches() else { return .failed(message: PluginKitLocalization.actionUnavailable) }
-        var observation = await controller.observeBrightness(for: display.id)
-        for delay in [150, 300] {
-            guard !Task.isCancelled else { return .cancelled }
-            if observation?.backend == .gamma || observation?.backend == .shade { break }
-            if let observation, observation.isHardwareReadback,
-               let value = observation.value, abs(value * 100 - requestedPercent) <= 1 { break }
-            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .cancelled }
-            guard targetStillMatches() else { return .failed(message: PluginKitLocalization.actionUnavailable) }
-            observation = await controller.observeBrightness(for: display.id)
-        }
-        guard targetStillMatches() else { return .failed(message: PluginKitLocalization.actionUnavailable) }
-        guard !Task.isCancelled else { return .cancelled }
-        if let observation, observation.isHardwareReadback, let value = observation.value {
-            if abs(value * 100 - requestedPercent) <= 1 {
-                return .succeeded(message: localization.format("voice.verified", defaultValue: "亮度已验证：%.0f%%", value * 100))
-            }
-            return .failed(message: localization.format("voice.mismatch", defaultValue: "请求 %.0f%%，硬件读回 %.0f%%。", requestedPercent, value * 100))
-        }
-        let software = observation?.backend == .gamma || observation?.backend == .shade
-        return .succeeded(message: software
-            ? localization.string("voice.software", defaultValue: "已调整软件调光，未验证硬件亮度。")
-            : localization.string("voice.unverified", defaultValue: "亮度设置已发送，但未能验证硬件读数。"))
-    }
-    private func voiceBrightnessTarget(_ reference: ActionReference) -> (DisplayInfo, Double)? {
-        guard case let .string(generation)? = reference.parameters["generation"], generation == brightnessGeneration,
-              case let .string(id)? = reference.parameters["display-id"], let rawID = UInt32(id), String(rawID) == id,
-              case let .double(percent)? = reference.parameters["percent"], percent.isFinite, (0...100).contains(percent),
-              let display = controller.snapshot().displays.first(where: { $0.id == rawID })?.display,
-              voiceTargetDisplays[rawID] == display else { return nil }
-        if let concrete = controller as? DisplayBrightnessController, !concrete.isDisplayConnected(display) { return nil }
-        return (display, percent)
-    }
-    func readVoiceQuery(id: String) async throws -> String {
-        guard id == "display-state" else { throw VoiceBrightnessError.unavailable }
-        let generation = brightnessGeneration
-        let displays = controller.snapshot().displays
-        var values: [VoiceBrightnessDisplay] = []
-        for entry in displays {
-            try Task.checkCancellation()
-            let observation = await controller.observeBrightness(for: entry.id)
-            values.append(.init(displayID: String(entry.id), name: entry.display.name,
-                isBuiltIn: entry.display.isBuiltin, isMain: entry.display.isMain,
-                observedPercent: observation?.value.map { $0 * 100 },
-                controlMethod: observation?.backend.rawValue,
-                pending: observation?.isPendingWrite ?? false,
-                hardwareVerified: observation?.isHardwareReadback == true))
-        }
-        guard generation == brightnessGeneration,
-              controller.snapshot().displays.map(\.display) == displays.map(\.display) else { throw VoiceBrightnessError.unavailable }
-        voiceTargetDisplays = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.display) })
-        return String(decoding: try JSONEncoder().encode(VoiceBrightnessState(generation: generation, displays: values)), as: UTF8.self)
-    }
-}
-
-private enum VoiceBrightnessError: Error { case unavailable }
-private struct VoiceBrightnessState: Encodable { let generation: String; let displays: [VoiceBrightnessDisplay] }
-private struct VoiceBrightnessDisplay: Encodable {
-    let displayID: String
-    let name: String
-    let isBuiltIn: Bool
-    let isMain: Bool
-    let observedPercent: Double?
-    let controlMethod: String?
-    let pending: Bool
-    let hardwareVerified: Bool
 }

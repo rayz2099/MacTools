@@ -174,12 +174,82 @@ final class R2UploadServiceTests: XCTestCase {
         XCTAssertEqual(resumeRecorder.count, 0)
     }
 
+    func testUploadUsesCustomS3EndpointRegionPortHostAndAutoPublicURL() async throws {
+        let fileURL = try makeFile("clip.png", Data("png-data".utf8))
+        defer { removeParent(of: fileURL) }
+        let client = R2HTTPClientMock(statusCode: 200)
+        let service = R2UploadService(
+            httpClient: client,
+            now: { Date(timeIntervalSince1970: 1_440_937_800) }
+        )
+        let cfg = configuration(
+            accountID: "",
+            endpointURL: "http://api.minio.internal.linran.top:9000",
+            region: "us-east-1",
+            bucket: "image",
+            publicBaseURL: "",
+            objectPrefix: "u-pic/2026/11/14"
+        )
+
+        let result = try await service.upload(
+            fileURL: fileURL,
+            configuration: cfg,
+            secretAccessKey: "secret"
+        ) { _ in }
+
+        let expectedURL = "http://api.minio.internal.linran.top:9000/image/u-pic/2026/11/14/clip.png"
+        XCTAssertEqual(result.objectKey, "u-pic/2026/11/14/clip.png")
+        XCTAssertEqual(result.url?.absoluteString, expectedURL)
+        let req = try XCTUnwrap(client.recordedRequest)
+        XCTAssertEqual(req.url?.absoluteString, expectedURL)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Host"), "api.minio.internal.linran.top:9000")
+        let authHeader = try XCTUnwrap(req.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertTrue(authHeader.contains("Credential=access/20150830/us-east-1/s3/aws4_request"))
+    }
+
+    func testUploadPrefersExplicitPublicBaseURLOverCustomEndpoint() async throws {
+        let fileURL = try makeFile("photo.jpg", Data("jpeg".utf8))
+        defer { removeParent(of: fileURL) }
+        let client = R2HTTPClientMock(statusCode: 200)
+        let service = R2UploadService(
+            httpClient: client,
+            now: { Date(timeIntervalSince1970: 1_440_937_800) }
+        )
+        let cfg = configuration(
+            accountID: "",
+            endpointURL: "http://minio.local:9000",
+            region: "us-east-1",
+            bucket: "image",
+            publicBaseURL: "https://img.linran.top",
+            objectPrefix: "u-pic"
+        )
+
+        let result = try await service.upload(
+            fileURL: fileURL,
+            configuration: cfg,
+            secretAccessKey: "secret"
+        ) { _ in }
+
+        XCTAssertEqual(result.url?.absoluteString, "https://img.linran.top/u-pic/photo.jpg")
+    }
+
     private func configuration(
-        accountID: String = "account", publicBaseURL: String = "", objectPrefix: String = ""
+        accountID: String = "account",
+        endpointURL: String = "",
+        region: String = "",
+        bucket: String = "bucket",
+        publicBaseURL: String = "",
+        objectPrefix: String = ""
     ) -> R2Configuration {
         R2Configuration(
-            accountID: accountID, bucket: "bucket", accessKeyID: "access", publicBaseURL: publicBaseURL,
-            objectPrefix: objectPrefix)
+            accountID: accountID,
+            bucket: bucket,
+            accessKeyID: "access",
+            publicBaseURL: publicBaseURL,
+            objectPrefix: objectPrefix,
+            endpointURL: endpointURL,
+            region: region
+        )
     }
     private func makeFile(_ name: String, _ data: Data) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(

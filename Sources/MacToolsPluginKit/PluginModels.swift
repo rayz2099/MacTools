@@ -98,16 +98,22 @@ public enum PluginDeactivationReason: Equatable {
 }
 
 public enum MenuBarControlItemDefaults {
-    public static let visibleAutosaveName = "MacTools.ControlItem.Visible"
-    public static let hiddenAutosaveName = "MacTools.ControlItem.Hidden"
+    // Versioned autosave suffix clears stale macOS MenuBarAgent slot caches from older builds.
+    public static let visibleAutosaveName = "MacTools.ControlItem.Visible.v2"
+    public static let hiddenAutosaveName = "MacTools.ControlItem.Hidden.v3"
     public static let alwaysHiddenAutosaveName = "MacTools.ControlItem.AlwaysHidden"
-    public static let visibleDefaultPreferredPosition: Double = 0
-    public static let hiddenDefaultPreferredPosition: Double = 1
+    public static let visibleDefaultPreferredPosition: Double = 1
+    public static let hiddenDefaultPreferredPosition: Double = 215
     public static let adjacentPreferredPositionOffset: Double = 0.5
     private static let visiblePreferredPositionBackupKey = "MacTools.ControlItem.Visible.PreferredPositionBackup"
 
     public static func prepareVisibleControlItem(userDefaults: UserDefaults = .standard) {
         restoreVisibleControlItemPreferredPositionIfMissing(userDefaults: userDefaults)
+        // AppKit treats 0 or missing preferred position as unset and places the item at the far left.
+        let current = visibleControlItemPreferredPosition(userDefaults: userDefaults)
+        if current == nil || (current ?? 0) <= 0 {
+            setVisibleControlItemPreferredPosition(visibleDefaultPreferredPosition, userDefaults: userDefaults)
+        }
         prepareControlItemVisibility(autosaveName: visibleAutosaveName, userDefaults: userDefaults)
     }
 
@@ -144,7 +150,8 @@ public enum MenuBarControlItemDefaults {
     ) {
         guard
             visibleControlItemPreferredPosition(userDefaults: userDefaults) == nil,
-            let preferredPosition = userDefaults.object(forKey: visiblePreferredPositionBackupKey) as? Double
+            let preferredPosition = userDefaults.object(forKey: visiblePreferredPositionBackupKey) as? Double,
+            preferredPosition > 0
         else {
             return
         }
@@ -153,10 +160,13 @@ public enum MenuBarControlItemDefaults {
     }
 
     public static func visibleControlItemNeedsRecovery(userDefaults: UserDefaults = .standard) -> Bool {
-        guard
-            let visiblePosition = visibleControlItemPreferredPosition(userDefaults: userDefaults),
-            let hiddenDividerPosition = hiddenDividerControlItemPreferredPosition(userDefaults: userDefaults)
-        else {
+        guard let visiblePosition = visibleControlItemPreferredPosition(userDefaults: userDefaults) else {
+            return false
+        }
+        if visiblePosition <= 0 {
+            return true
+        }
+        guard let hiddenDividerPosition = hiddenDividerControlItemPreferredPosition(userDefaults: userDefaults) else {
             return false
         }
 
@@ -208,17 +218,22 @@ public enum MenuBarControlItemDefaults {
     public static func preferredPositionForVisibleControlItemRightOfHiddenDivider(
         userDefaults: UserDefaults = .standard
     ) -> Double {
-        let dividerPosition = hiddenDividerControlItemPreferredPosition(userDefaults: userDefaults)
+        let rawDivider = hiddenDividerControlItemPreferredPosition(userDefaults: userDefaults)
             ?? hiddenDefaultPreferredPosition
-        return dividerPosition - adjacentPreferredPositionOffset
+        let dividerPosition = rawDivider > 0 ? rawDivider : hiddenDefaultPreferredPosition
+        if dividerPosition > adjacentPreferredPositionOffset {
+            return dividerPosition - adjacentPreferredPositionOffset
+        }
+        return max(0.1, dividerPosition * 0.5)
     }
 
     public static func preferredPositionForHiddenDividerLeftOfVisibleControlItem(
         userDefaults: UserDefaults = .standard
     ) -> Double {
-        let visiblePosition = visibleControlItemPreferredPosition(userDefaults: userDefaults)
+        let rawVisible = visibleControlItemPreferredPosition(userDefaults: userDefaults)
             ?? visibleDefaultPreferredPosition
-        return visiblePosition + adjacentPreferredPositionOffset
+        let visiblePosition = rawVisible > 0 ? rawVisible : visibleDefaultPreferredPosition
+        return max(hiddenDefaultPreferredPosition, visiblePosition + adjacentPreferredPositionOffset)
     }
 
     private static func prepareControlItem(

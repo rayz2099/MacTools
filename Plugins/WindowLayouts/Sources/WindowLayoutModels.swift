@@ -109,6 +109,17 @@ struct WindowLayoutExecutionOptions: Equatable, Sendable {
     let gap: CGFloat
     let cyclesHalves: Bool
     let respectsStageManager: Bool
+
+    // Default values allow overlay and test call sites to construct baseline options concisely.
+    init(
+        gap: CGFloat = 0,
+        cyclesHalves: Bool = false,
+        respectsStageManager: Bool = false
+    ) {
+        self.gap = gap
+        self.cyclesHalves = cyclesHalves
+        self.respectsStageManager = respectsStageManager
+    }
 }
 
 enum WindowLayoutDimension: Codable, Equatable, Sendable {

@@ -83,18 +83,33 @@ struct SystemStatusConfiguration: Codable, Equatable, Sendable {
     var processLimit: SystemStatusProcessLimit = .three
     var chartMetrics: [String: SystemStatusChartMetric] = [:]
 
+    // Keep the default popup focused on high-signal metrics unless the user enables extra sensors.
+    private static let defaultVisiblePanelKinds: Set<SystemStatusMetricKind> = [
+        .cpu,
+        .memory,
+        .network,
+        .topProcesses
+    ]
+
+    // Default to stacked minimal network throughput in the menu bar to minimize status bar width.
     static let `default` = SystemStatusConfiguration(
-        panelItems: SystemStatusComponentLayout.defaultPanelMetricKinds.map {
-            SystemStatusMetricPreference(kind: $0, isVisible: true)
+        panelItems: SystemStatusComponentLayout.defaultPanelMetricKinds.map { kind in
+            let isVisible = defaultVisiblePanelKinds.contains(kind)
+            return SystemStatusMetricPreference(kind: kind, isVisible: isVisible)
         },
-        menuBarItems: SystemStatusComponentLayout.defaultMenuBarMetricKinds.map {
-            SystemStatusMenuBarMetricPreference(
-                kind: $0,
-                isVisible: false,
-                values: SystemStatusMenuBarValueKind.defaultValues(for: $0)
+        menuBarItems: SystemStatusComponentLayout.defaultMenuBarMetricKinds.map { kind in
+            let defaultValues = SystemStatusMenuBarValueKind.defaultValues(for: kind)
+            let isNetwork = kind == .network
+            let arrangement: SystemStatusMenuBarValueArrangement = isNetwork ? .stacked : .automatic
+            return SystemStatusMenuBarMetricPreference(
+                kind: kind,
+                isVisible: isNetwork,
+                values: defaultValues,
+                style: .minimal,
+                valueArrangement: arrangement
             )
         },
-        menuBarLayout: .horizontal,
+        menuBarLayout: .minimal,
         processSort: .cpu
     )
 
@@ -226,11 +241,29 @@ final class SystemStatusPluginStorageConfigurationStore: SystemStatusConfigurati
         let panelHidden = storage.stringArray(forKey: Key.panelHidden)
         let menuBarOrder = storage.stringArray(forKey: Key.menuBarOrder)
         let menuBarVisible = storage.stringArray(forKey: Key.menuBarVisible)
-        let menuBarLayout = storage.string(forKey: Key.menuBarLayout)
+        let storedMenuBarLayout = storage.string(forKey: Key.menuBarLayout)
+        let menuBarValuesData = storage.data(forKey: Key.menuBarValues)
+        let storedProcessSort = storage.string(forKey: Key.processSort)
+
+        // Persist and return the tailored default configuration on a clean install instead of synthesizing empty legacy keys.
+        let hasLegacyState = panelOrder != nil
+            || panelHidden != nil
+            || menuBarOrder != nil
+            || menuBarVisible != nil
+            || storedMenuBarLayout != nil
+            || menuBarValuesData != nil
+            || storedProcessSort != nil
+        if !hasLegacyState {
+            let defaultConfig = SystemStatusConfiguration.default
+            _ = save(defaultConfig)
+            return defaultConfig
+        }
+
+        let menuBarLayout = storedMenuBarLayout
             .flatMap(SystemStatusMenuBarLayout.init(rawValue:))
             ?? .horizontal
-        let menuBarValues = Self.decodeMenuBarValues(storage.data(forKey: Key.menuBarValues))
-        let processSort = storage.string(forKey: Key.processSort)
+        let menuBarValues = Self.decodeMenuBarValues(menuBarValuesData)
+        let processSort = storedProcessSort
             .flatMap(SystemStatusProcessSort.init(rawValue:))
             ?? .cpu
 
@@ -541,10 +574,16 @@ final class SystemStatusSettingsController: ObservableObject {
 
     func resetMenuBarAppearances() {
         update { configuration in
-            configuration.menuBarLayout = SystemStatusConfiguration.default.menuBarLayout
+            let defaultsByKind = Dictionary(
+                uniqueKeysWithValues: SystemStatusConfiguration.default.menuBarItems.map { ($0.kind, $0) }
+            )
+            let defaultLayout = SystemStatusConfiguration.default.menuBarLayout
+            configuration.menuBarLayout = defaultLayout
             for index in configuration.menuBarItems.indices {
-                configuration.menuBarItems[index].style = .horizontal
-                configuration.menuBarItems[index].valueArrangement = .automatic
+                let kind = configuration.menuBarItems[index].kind
+                let defaultItem = defaultsByKind[kind]
+                configuration.menuBarItems[index].style = defaultItem?.style ?? defaultLayout
+                configuration.menuBarItems[index].valueArrangement = defaultItem?.valueArrangement ?? .automatic
             }
         }
     }

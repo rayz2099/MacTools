@@ -8,16 +8,42 @@ require "pathname"
 require "shellwords"
 require "yaml"
 
+DEFAULT_SCHEME_PLUGIN_IDS = [
+  "system-status",
+  "display-brightness",
+  "display-resolution",
+  # Temporarily disabled to test native macOS 27 menu bar overflow management.
+  # "menu-bar-hidden",
+  "cloudflare-r2",
+  "window-layouts"
+].freeze
+
 options = {
   source_dir: "Plugins",
-  output: "Configs/GeneratedPlugins.yml"
+  output: "Configs/GeneratedPlugins.yml",
+  plugins: ENV["MACTOOLS_PLUGINS"],
+  all_plugins: ENV["MACTOOLS_ALL_PLUGINS"] == "1"
 }
 
 OptionParser.new do |opts|
-  opts.banner = "Usage: generate-plugin-project-config.rb [--source-dir Plugins] [--output Configs/GeneratedPlugins.yml]"
+  opts.banner = "Usage: generate-plugin-project-config.rb [--source-dir Plugins] [--output Configs/GeneratedPlugins.yml] [--plugins ID1,ID2] [--all-plugins]"
   opts.on("--source-dir PATH", "Plugin source directory") { |value| options[:source_dir] = value }
   opts.on("--output PATH", "Generated XcodeGen spec output") { |value| options[:output] = value }
+  opts.on("--plugins LIST", "Comma-separated plugin IDs or directory names included in the MacTools scheme") do |value|
+    options[:plugins] = value
+  end
+  opts.on("--all-plugins", "Include all plugin bundle targets in the MacTools scheme") do
+    options[:all_plugins] = true
+  end
 end.parse!
+
+selected_scheme_plugins = if options[:all_plugins]
+  nil
+elsif options[:plugins] && !options[:plugins].strip.empty?
+  options[:plugins].split(",").map(&:strip).reject(&:empty?)
+else
+  DEFAULT_SCHEME_PLUGIN_IDS
+end
 
 repo_root = File.expand_path("../..", __dir__)
 source_dir = File.expand_path(options[:source_dir], repo_root)
@@ -175,6 +201,8 @@ plugin_roots = Dir.children(source_dir)
 targets = {}
 plugin_schemes = {}
 plugin_bundle_targets = []
+scheme_plugin_bundle_targets = []
+matched_scheme_selectors = []
 plugin_core_targets = []
 test_include_paths = []
 test_ldflags = []
@@ -330,6 +358,18 @@ plugin_roots.each do |plugin_root|
   targets[bundle_target] = bundle_target_hash
 
   plugin_bundle_targets << bundle_target
+  if selected_scheme_plugins.nil?
+    scheme_plugin_bundle_targets << bundle_target
+  else
+    plugin_dir_name = File.basename(plugin_root)
+    matched = selected_scheme_plugins.select do |selector|
+      selector == plugin_id || selector == plugin_dir_name || selector == bundle_target
+    end
+    unless matched.empty?
+      matched_scheme_selectors.concat(matched)
+      scheme_plugin_bundle_targets << bundle_target
+    end
+  end
   plugin_core_targets << core_target
   plugin_schemes[bundle_target] = {
     "build" => {
@@ -389,6 +429,14 @@ targets["MacToolsTests"] = {
   "settings" => test_settings
 }
 
+if selected_scheme_plugins
+  missing_selectors = selected_scheme_plugins - matched_scheme_selectors.uniq
+  unless missing_selectors.empty?
+    warn "Unknown plugin selector(s) in --plugins: #{missing_selectors.join(', ')}"
+    exit 1
+  end
+end
+
 schemes = {
   "MacTools" => {
     "build" => {
@@ -398,7 +446,7 @@ schemes = {
         "MacToolsCLIProtocol" => "all",
         "MacToolsCLI" => "all",
         "MacToolsCLIBroker" => "all"
-      }.merge(plugin_bundle_targets.to_h { |target| [target, "all"] })
+      }.merge(scheme_plugin_bundle_targets.to_h { |target| [target, "all"] })
         .merge(
           "MacTools" => "all",
           "MacToolsTests" => ["test"]

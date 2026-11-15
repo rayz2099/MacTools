@@ -13,15 +13,17 @@ import MacToolsPluginKit
 
 enum MenuBarHiddenConstants {
     static let pluginID = "menu-bar-hidden"
-    static let hiddenControlItemTitle = "MacTools.ControlItem.Hidden"
-    static let alwaysHiddenControlItemTitle = "MacTools.ControlItem.AlwaysHidden"
-    static let visibleControlItemTitle = "MacTools.ControlItem.Visible"
+    static let hiddenControlItemTitle = MenuBarControlItemDefaults.hiddenAutosaveName
+    static let alwaysHiddenControlItemTitle = MenuBarControlItemDefaults.alwaysHiddenAutosaveName
+    static let visibleControlItemTitle = MenuBarControlItemDefaults.visibleAutosaveName
     /// Pasteboard type for layout-bar drag/drop.
     static let itemPasteboardType = "cc.ggbond.mactools.menu-bar-hidden.item"
     /// CoreGraphics window layer for menu bar status items.
     static let statusMenuWindowLevel: Int = 25
     /// Divider length when expanded (pushes items to its left off-screen).
     static let dividerExpandedLength: CGFloat = 10000
+    /// Chunk length used for hidden-section expansion so MenuBarAgent does not evict wide single items.
+    static let dividerChunkLength: CGFloat = 160
     /// Visible section-divider width used while the hidden section is shown.
     static let dividerVisibleLength: CGFloat = 16
 }
@@ -144,16 +146,22 @@ struct MenuBarItem: Identifiable, Equatable, Hashable {
     var isHiddenControlItem: Bool {
         title == MenuBarHiddenConstants.hiddenControlItemTitle
             || tag.title == MenuBarHiddenConstants.hiddenControlItemTitle
+            || title?.hasPrefix("MacTools.ControlItem.Hidden") == true
+            || tag.title.hasPrefix("MacTools.ControlItem.Hidden")
     }
 
     var isAlwaysHiddenControlItem: Bool {
         title == MenuBarHiddenConstants.alwaysHiddenControlItemTitle
             || tag.title == MenuBarHiddenConstants.alwaysHiddenControlItemTitle
+            || title?.hasPrefix("MacTools.ControlItem.AlwaysHidden") == true
+            || tag.title.hasPrefix("MacTools.ControlItem.AlwaysHidden")
     }
 
     var isVisibleControlItem: Bool {
         title == MenuBarHiddenConstants.visibleControlItemTitle
             || tag.title == MenuBarHiddenConstants.visibleControlItemTitle
+            || title?.hasPrefix("MacTools.ControlItem.Visible") == true
+            || tag.title.hasPrefix("MacTools.ControlItem.Visible")
     }
 
     var isMovable: Bool {

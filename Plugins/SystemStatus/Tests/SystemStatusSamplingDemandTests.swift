@@ -6,6 +6,9 @@ final class SystemStatusSamplingDemandTests: XCTestCase {
     private func disabledConfiguration() -> SystemStatusConfiguration {
         var configuration = SystemStatusConfiguration.default
         configuration.panelItems = configuration.panelItems.map { .init(kind: $0.kind, isVisible: false) }
+        configuration.menuBarItems = configuration.menuBarItems.map {
+            .init(kind: $0.kind, isVisible: false, values: $0.values, style: $0.style, valueArrangement: $0.valueArrangement)
+        }
         return configuration
     }
 
@@ -70,6 +73,7 @@ final class SystemStatusSamplingDemandTests: XCTestCase {
 
     func testMenuBarCadenceDoesNotPromoteUnrelatedBackgroundSources() {
         var config = SystemStatusConfiguration.default
+        config.panelItems = config.panelItems.map { .init(kind: $0.kind, isVisible: true) }
         config.menuBarItems = [.init(kind: .disk, isVisible: true, values: [.read, .write])]
         let plan = SystemStatusSamplingPlan(background: .background(configuration: config),
             menuBar: .menuBar(config.menuBarItems), foreground: [], schedule: .production)
@@ -201,6 +205,9 @@ final class SystemStatusSamplingDemandTests: XCTestCase {
         let sampler = DemandSampler()
         let viewModel = SystemStatusViewModel(sampler: sampler, historyStore: DemandHistory())
         defer { viewModel.stop() }
+        var config = SystemStatusConfiguration.default
+        config.panelItems = config.panelItems.map { .init(kind: $0.kind, isVisible: true) }
+        viewModel.configure(config)
         let slow = expectation(description: "Slow collection is blocked")
         let processes = expectation(description: "Process collection is blocked")
         await sampler.blockNextSlow { slow.fulfill() }

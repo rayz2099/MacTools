@@ -72,6 +72,16 @@ final class MenuBarHiddenController: ObservableObject {
                 self?.onStateChange?()
             }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: MenuBarHiddenDivider.didClickVisibleDividerNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.isActivated, !self.isEnabled else { return }
+                _ = self.setEnabled(true)
+                self.objectWillChange.send()
+                self.onStateChange?()
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - Lifecycle

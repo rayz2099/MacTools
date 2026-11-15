@@ -63,12 +63,36 @@ private final class WindowLayoutExecutionGate {
     }
 }
 
+struct WindowOverlayTargetSnapshot: Equatable, Sendable {
+    let title: String
+    let frame: CGRect
+}
+
 @MainActor
 protocol WindowLayoutExecuting: AnyObject {
     func validationError(for operation: WindowLayoutOperation, options: WindowLayoutExecutionOptions) async -> WindowLayoutError?
     func execute(_ operation: WindowLayoutOperation, options: WindowLayoutExecutionOptions) async -> Result<Void, WindowLayoutError>
     func validationError(for command: WindowCustomCommand, options: WindowLayoutExecutionOptions) async -> WindowLayoutError?
     func execute(_ command: WindowCustomCommand, options: WindowLayoutExecutionOptions) async -> Result<Void, WindowLayoutError>
+    func focusedWindowSnapshot() async -> Result<WindowOverlayTargetSnapshot, WindowLayoutError>
+    func executeOverlayTraverseHalf(
+        _ direction: WindowOverlayHorizontalDirection,
+        options: WindowLayoutExecutionOptions
+    ) async -> Result<Void, WindowLayoutError>
+}
+
+extension WindowLayoutExecuting {
+    func focusedWindowSnapshot() async -> Result<WindowOverlayTargetSnapshot, WindowLayoutError> {
+        .failure(.noFocusedWindow)
+    }
+
+    func executeOverlayTraverseHalf(
+        _ direction: WindowOverlayHorizontalDirection,
+        options: WindowLayoutExecutionOptions
+    ) async -> Result<Void, WindowLayoutError> {
+        let operation: WindowLayoutOperation = direction == .left ? .leftHalf : .rightHalf
+        return await execute(operation, options: options)
+    }
 }
 
 @MainActor
@@ -273,6 +297,148 @@ final class WindowLayoutService: WindowLayoutExecuting {
         } catch {
             return .failure(.frameWriteFailed)
         }
+    }
+
+    func focusedWindowSnapshot() async -> Result<WindowOverlayTargetSnapshot, WindowLayoutError> {
+        do {
+            let window = try await focusedWindowResolver.resolveFocusedWindow()
+            let frame = try await frameReader.frame(of: window)
+            return .success(WindowOverlayTargetSnapshot(title: window.title, frame: frame))
+        } catch is CancellationError {
+            return .failure(.executionCancelled)
+        } catch let error as WindowLayoutError {
+            return .failure(error)
+        } catch {
+            return .failure(.frameReadFailed)
+        }
+    }
+
+    func executeOverlayTraverseHalf(
+        _ direction: WindowOverlayHorizontalDirection,
+        options: WindowLayoutExecutionOptions
+    ) async -> Result<Void, WindowLayoutError> {
+        guard let reservation = executionGate.reserve() else {
+            return .failure(.executionQueueFull)
+        }
+        defer { executionGate.finish(reservation) }
+        do {
+            let intendedWindow = try await focusedWindowResolver.resolveFocusedWindow()
+            switch await executionGate.acquire(reservation) {
+            case .acquired:
+                break
+            case .cancelled:
+                return .failure(.executionCancelled)
+            }
+            try Task.checkCancellation()
+            let currentWindow = try await revalidatedWindow(matching: intendedWindow.identity)
+            guard let placement = try await prepareOverlayTraverseHalf(
+                direction,
+                for: currentWindow,
+                options: options
+            ) else {
+                return .success(())
+            }
+            let targetWindow = try await revalidatedWindow(matching: placement.window.identity)
+            try await apply(placement, to: targetWindow)
+            return .success(())
+        } catch is CancellationError {
+            return .failure(.executionCancelled)
+        } catch let error as WindowLayoutError {
+            return .failure(error)
+        } catch {
+            return .failure(.frameWriteFailed)
+        }
+    }
+
+    private func prepareOverlayTraverseHalf(
+        _ direction: WindowOverlayHorizontalDirection,
+        for window: AccessibilityWindowHandle,
+        options: WindowLayoutExecutionOptions
+    ) async throws -> PreparedPlacement? {
+        try Task.checkCancellation()
+        guard window.canMove else { throw WindowLayoutError.windowCannotMove }
+        let currentFrame = try await frameReader.frame(of: window)
+        let screens = screenProvider.currentScreens()
+        guard let currentScreen = screenResolver.screen(for: currentFrame, among: screens) else {
+            throw WindowLayoutError.noDisplay
+        }
+        let effectiveCurrent = screen(currentScreen, respectingStageManager: options.respectsStageManager)
+        let sameScreenOperation: WindowLayoutOperation = direction == .left ? .leftHalf : .rightHalf
+        guard let sameScreenHalf = calculator.placementFrame(
+            for: sameScreenOperation,
+            windowFrame: currentFrame,
+            visibleFrame: effectiveCurrent.visibleFrame,
+            gap: options.gap
+        ) else {
+            throw WindowLayoutError.frameWriteFailed
+        }
+
+        let targetFrame: CGRect
+        let isAtCurrentHalf = matchesHorizontalHalf(
+            currentFrame,
+            expectedFrame: sameScreenHalf,
+            visibleFrame: effectiveCurrent.visibleFrame,
+            direction: direction
+        )
+        if isAtCurrentHalf {
+            guard let neighbor = screenResolver.horizontalNeighbor(
+                of: currentScreen,
+                direction: direction,
+                among: screens
+            ) else {
+                // Match Ordino's spatial contract: stop at the outer desktop boundary without wrapping.
+                return nil
+            }
+            let effectiveNeighbor = screen(neighbor, respectingStageManager: options.respectsStageManager)
+            let neighborOperation: WindowLayoutOperation = direction == .left ? .rightHalf : .leftHalf
+            guard let neighborFrame = calculator.placementFrame(
+                for: neighborOperation,
+                windowFrame: currentFrame,
+                visibleFrame: effectiveNeighbor.visibleFrame,
+                gap: options.gap
+            ) else {
+                throw WindowLayoutError.frameWriteFailed
+            }
+            targetFrame = neighborFrame
+        } else {
+            targetFrame = sameScreenHalf
+        }
+
+        if targetFrame.size != currentFrame.size, !window.canResize {
+            throw WindowLayoutError.windowCannotResize
+        }
+
+        return PreparedPlacement(
+            window: window,
+            targetFrame: targetFrame,
+            shouldResize: targetFrame.size != currentFrame.size,
+            halfCyclePlan: nil,
+            incrementalResizeAxis: nil
+        )
+    }
+
+    private func matchesHorizontalHalf(
+        _ currentFrame: CGRect,
+        expectedFrame: CGRect,
+        visibleFrame: CGRect,
+        direction: WindowOverlayHorizontalDirection
+    ) -> Bool {
+        if approximatelyEqual(currentFrame, expectedFrame) {
+            return true
+        }
+        guard visibleFrame.width > 0, visibleFrame.height > 0 else {
+            return false
+        }
+        let relativeX = (currentFrame.minX - visibleFrame.minX) / visibleFrame.width
+        let relativeY = (currentFrame.minY - visibleFrame.minY) / visibleFrame.height
+        let relativeWidth = currentFrame.width / visibleFrame.width
+        let relativeHeight = currentFrame.height / visibleFrame.height
+        let expectedX: CGFloat = direction == .left ? 0 : 0.5
+        let tolerance: CGFloat = 0.03
+        return abs(relativeX - expectedX) < tolerance
+            && abs(relativeY) < tolerance
+            && abs(relativeWidth - 0.5) < tolerance
+            && abs(relativeHeight - 1) < tolerance
     }
 
     private func prepare(

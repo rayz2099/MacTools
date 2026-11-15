@@ -348,5 +348,59 @@ class SymlinkEscapeTests(unittest.TestCase):
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "precious")
             self.assert_rejected_with_untouched_tree(root, result, before)
 
+
+class PruneUnlistedTests(unittest.TestCase):
+    def test_prune_unlisted_quarantines_unselected_and_stale_packages_when_filtered(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = pathlib.Path(temporary_directory)
+            source = root / "Source"
+            products = root / "Products"
+            output = root / "Output"
+            install = root / "Install/Installed"
+            quarantined = root / "Install/Quarantined"
+
+            for plugin_dir, plugin_id, bundle_name in (
+                ("Alpha", "alpha-plugin", "Alpha.bundle"),
+                ("Beta", "beta-plugin", "Beta.bundle"),
+            ):
+                src_dir = source / plugin_dir
+                src_dir.mkdir(parents=True)
+                write_manifest(src_dir, plugin_id, bundle_name)
+                bundle_dir = products / bundle_name
+                bundle_dir.mkdir(parents=True)
+                (bundle_dir / "payload").write_text(plugin_id, encoding="utf-8")
+
+            stale_installed = install / "stale-legacy.mactoolsplugin"
+            stale_installed.mkdir(parents=True)
+            (stale_installed / "marker").write_text("stale", encoding="utf-8")
+            unselected_installed = install / "beta-plugin.mactoolsplugin"
+            unselected_installed.mkdir(parents=True)
+            (unselected_installed / "marker").write_text("beta", encoding="utf-8")
+            stale_output = output / "Packages/stale-legacy.mactoolsplugin"
+            stale_output.mkdir(parents=True)
+
+            result = subprocess.run(
+                [
+                    str(SYNC_SCRIPT),
+                    "--source-dir", str(source),
+                    "--products-dir", str(products),
+                    "--output-dir", str(output),
+                    "--install-dir", str(install),
+                    "--plugin", "alpha-plugin",
+                    "--prune-unlisted",
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((install / "alpha-plugin.mactoolsplugin").is_dir())
+            self.assertFalse(stale_installed.exists())
+            self.assertFalse(unselected_installed.exists())
+            self.assertFalse(stale_output.exists())
+            self.assertTrue((quarantined / "stale-legacy.mactoolsplugin").is_dir())
+            self.assertTrue((quarantined / "beta-plugin.mactoolsplugin").is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

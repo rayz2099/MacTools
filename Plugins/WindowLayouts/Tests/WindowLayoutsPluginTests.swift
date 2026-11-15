@@ -471,6 +471,75 @@ final class WindowLayoutsPluginTests: XCTestCase {
         XCTAssertEqual(failureResult, .failed(message: "窗口无法进一步调整大小。"))
     }
 
+    func testOverlayShortcutDefinitionAndSettingsGroup() throws {
+        let plugin = makePlugin()
+        let overlayShortcut = try XCTUnwrap(
+            plugin.shortcutDefinitions.first { $0.id == WindowLayoutsPlugin.ShortcutID.toggleOverlay }
+        )
+        let expectedBinding = ShortcutBinding(
+            keyCode: UInt16(kVK_ANSI_M),
+            modifiers: [.shift, .command]
+        )
+        XCTAssertEqual(overlayShortcut.defaultBinding, expectedBinding)
+        XCTAssertEqual(overlayShortcut.settingsGroupID, WindowLayoutsPlugin.OverlayShortcutGroup.id)
+        XCTAssertEqual(overlayShortcut.scope, .global)
+
+        let page = try XCTUnwrap(plugin.settingsPage)
+        guard case .form = page.body else {
+            return XCTFail("Expected form settings page")
+        }
+        let hasOverlayGroup = page.body.integratedShortcutGroupIDs.contains(
+            WindowLayoutsPlugin.OverlayShortcutGroup.id
+        )
+        XCTAssertTrue(hasOverlayGroup)
+    }
+
+    func testOverlayKeyMapMatchesOrdinoCommands() {
+        let overlayBinding = ShortcutBinding(
+            keyCode: UInt16(kVK_ANSI_M),
+            modifiers: [.shift, .command]
+        )
+        XCTAssertEqual(
+            WindowOverlayKeyMap.command(
+                forKeyCode: UInt16(kVK_ANSI_M),
+                modifiers: [.shift, .command],
+                overlayBinding: overlayBinding
+            ),
+            .dismiss
+        )
+        XCTAssertEqual(
+            WindowOverlayKeyMap.command(
+                forKeyCode: UInt16(kVK_Escape),
+                modifiers: [],
+                overlayBinding: overlayBinding
+            ),
+            .dismiss
+        )
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_LeftArrow), modifiers: []), .operation(.leftHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_RightArrow), modifiers: []), .operation(.rightHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_H), modifiers: []), .traverseHalf(.left))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_L), modifiers: []), .traverseHalf(.right))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_K), modifiers: []), .operation(.topHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_UpArrow), modifiers: []), .operation(.topHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_J), modifiers: []), .operation(.bottomHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_DownArrow), modifiers: []), .operation(.bottomHalf))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_1), modifiers: []), .operation(.firstTwoThirds))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_2), modifiers: []), .operation(.lastThird))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_LeftArrow), modifiers: [.command]), .operation(.moveToLeftEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_H), modifiers: [.command]), .operation(.moveToLeftEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_RightArrow), modifiers: [.command]), .operation(.moveToRightEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_L), modifiers: [.command]), .operation(.moveToRightEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_UpArrow), modifiers: [.command]), .operation(.moveToTopEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_K), modifiers: [.command]), .operation(.moveToTopEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_DownArrow), modifiers: [.command]), .operation(.moveToBottomEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_J), modifiers: [.command]), .operation(.moveToBottomEdge))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_Space), modifiers: []), .operation(.maximize))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_Return), modifiers: []), .operation(.center))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_ANSI_Grave), modifiers: []), .operation(.restorePreviousFrame))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_Tab), modifiers: []), .operation(.moveToNextDisplay))
+        XCTAssertEqual(WindowOverlayKeyMap.command(forKeyCode: UInt16(kVK_Tab), modifiers: [.shift]), .operation(.moveToPreviousDisplay))
+    }
+
     private func makePlugin(
         executor: MockWindowLayoutExecutor? = nil,
         storage: PluginStorage? = nil,

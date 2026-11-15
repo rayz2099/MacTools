@@ -1,6 +1,11 @@
 import CoreGraphics
 import Foundation
 
+enum WindowOverlayHorizontalDirection: Equatable, Sendable {
+    case left
+    case right
+}
+
 struct WindowScreenResolver {
     func screen(for windowFrame: CGRect, among screens: [WindowScreen]) -> WindowScreen? {
         guard !screens.isEmpty else {
@@ -60,6 +65,62 @@ struct WindowScreenResolver {
         default:
             return nil
         }
+    }
+
+    /// Selects the physically adjacent display in the requested horizontal direction without wrapping.
+    func horizontalNeighbor(
+        of currentScreen: WindowScreen,
+        direction: WindowOverlayHorizontalDirection,
+        among screens: [WindowScreen]
+    ) -> WindowScreen? {
+        let currentArea = currentScreen.visibleFrame
+        let candidates = screens.filter { candidate in
+            switch direction {
+            case .left:
+                return candidate.visibleFrame.midX < currentArea.midX - 1
+            case .right:
+                return candidate.visibleFrame.midX > currentArea.midX + 1
+            }
+        }
+        return candidates.min { lhs, rhs in
+            let lhsScore = horizontalDistanceScore(
+                lhs.visibleFrame,
+                from: currentArea,
+                direction: direction
+            )
+            let rhsScore = horizontalDistanceScore(
+                rhs.visibleFrame,
+                from: currentArea,
+                direction: direction
+            )
+            if lhsScore == rhsScore {
+                return lhs.id < rhs.id
+            }
+            return lhsScore < rhsScore
+        }
+    }
+
+    private func horizontalDistanceScore(
+        _ candidate: CGRect,
+        from currentArea: CGRect,
+        direction: WindowOverlayHorizontalDirection
+    ) -> CGFloat {
+        let horizontal: CGFloat
+        switch direction {
+        case .left:
+            horizontal = abs(currentArea.minX - candidate.maxX)
+        case .right:
+            horizontal = abs(candidate.minX - currentArea.maxX)
+        }
+        let vertical: CGFloat
+        if candidate.maxY < currentArea.minY {
+            vertical = currentArea.minY - candidate.maxY
+        } else if candidate.minY > currentArea.maxY {
+            vertical = candidate.minY - currentArea.maxY
+        } else {
+            vertical = 0
+        }
+        return horizontal + vertical * 2
     }
 
     private func squaredDistance(from point: CGPoint, to rect: CGRect) -> CGFloat {

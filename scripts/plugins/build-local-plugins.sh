@@ -157,7 +157,7 @@ mkdir -p "$PACKAGES_DIR"
 json_value() {
     local file="$1"
     local expression="$2"
-    python3 - "$file" "$expression" <<'PY'
+    "$PYTHON3" - "$file" "$expression" <<'PY'
 import json
 import sys
 
@@ -294,7 +294,7 @@ scheme_for() {
     fi
 
     candidate_scheme="$("$XCODEBUILD_COMMAND" -list -json -project "$project" 2>/dev/null \
-        | python3 -c 'import json,sys; data=json.load(sys.stdin); print((data.get("project") or {}).get("schemes", [""])[0])')"
+        | "$PYTHON3" -c 'import json,sys; data=json.load(sys.stdin); print((data.get("project") or {}).get("schemes", [""])[0])')"
     printf -v "$output_var" '%s' "$candidate_scheme"
 }
 

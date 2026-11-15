@@ -110,6 +110,29 @@ final class MenuBarHiddenPluginTests: XCTestCase {
         XCTAssertFalse(plugin.rowState.isOn)
     }
 
+    func testControlItemDefaultsAlwaysProducePositivePreferredPositionsAndOrderVisibleRightOfDivider() {
+        let suiteName = "MenuBarHiddenPluginTests.ControlItemDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        MenuBarControlItemDefaults.prepareVisibleControlItem(userDefaults: defaults)
+        let preparedVisible = MenuBarControlItemDefaults.visibleControlItemPreferredPosition(userDefaults: defaults)
+        XCTAssertGreaterThan(preparedVisible ?? 0, 0)
+
+        MenuBarControlItemDefaults.setHiddenDividerControlItemPreferredPosition(0.5, userDefaults: defaults)
+        let recoveredVisible = MenuBarControlItemDefaults.preferredPositionForVisibleControlItemRightOfHiddenDivider(
+            userDefaults: defaults
+        )
+        XCTAssertGreaterThan(recoveredVisible, 0)
+        XCTAssertLessThan(recoveredVisible, 0.5)
+
+        MenuBarControlItemDefaults.setVisibleControlItemPreferredPosition(recoveredVisible, userDefaults: defaults)
+        let leftDivider = MenuBarControlItemDefaults.preferredPositionForHiddenDividerLeftOfVisibleControlItem(
+            userDefaults: defaults
+        )
+        XCTAssertGreaterThan(leftDivider, recoveredVisible)
+    }
+
     private func makePlugin(storage providedStorage: MenuBarHiddenTestStorage? = nil) -> MenuBarHiddenPlugin {
         let storage = providedStorage ?? MenuBarHiddenTestStorage()
         return MenuBarHiddenPlugin(

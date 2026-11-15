@@ -77,7 +77,19 @@ final class MenuBarHiddenDivider {
                 break
             }
         }
+
+        var preferredBasePosition: Double? {
+            switch self {
+            case .hidden:
+                MenuBarControlItemDefaults.hiddenDividerControlItemPreferredPosition()
+                    ?? MenuBarControlItemDefaults.hiddenDefaultPreferredPosition
+            case .alwaysHidden:
+                nil
+            }
+        }
     }
+
+    static let didClickVisibleDividerNotification = Notification.Name("MenuBarHiddenDividerDidClickVisibleDivider")
 
     /// Fires when the divider window's screen frame changes.
     var onFrameChange: (() -> Void)?
@@ -109,7 +121,6 @@ final class MenuBarHiddenDivider {
 
     private let kind: Kind
     private var statusItem: NSStatusItem?
-    private var widthConstraint: NSLayoutConstraint?
     private var centerYConstraint: NSLayoutConstraint?
     private var windowObserver: AnyCancellable?
     private var frameObserver: AnyCancellable?
@@ -144,7 +155,7 @@ final class MenuBarHiddenDivider {
             self?.onFrameChange?()
         }
         MenuBarHiddenLog.plugin.debug(
-            "\(self.kind.logName) divider installed windowID=\(self.windowID ?? 0) hasConstraint=\(self.widthConstraint != nil)"
+            "\(self.kind.logName) divider installed windowID=\(self.windowID ?? 0)"
         )
     }
 
@@ -158,7 +169,6 @@ final class MenuBarHiddenDivider {
         PluginPresentationSafety.prepareForWindowOrdering()
         NSStatusBar.system.removeStatusItem(item)
         statusItem = nil
-        widthConstraint = nil
         centerYConstraint = nil
         windowID = nil
         isInstalled = false
@@ -190,9 +200,7 @@ final class MenuBarHiddenDivider {
     /// Expands the divider so items to its left are pushed off-screen.
     func expand() {
         hideSection()
-        MenuBarHiddenLog.plugin.debug(
-            "\(self.kind.logName) divider expanded (constraintActive=\(self.widthConstraint?.isActive ?? false))"
-        )
+        MenuBarHiddenLog.plugin.debug("\(self.kind.logName) divider expanded")
     }
 
     /// Shows the divider so hidden items become visible again.
@@ -240,11 +248,6 @@ final class MenuBarHiddenDivider {
             return
         }
 
-        if widthConstraint == nil {
-            widthConstraint = findWidthConstraint(for: button)
-        }
-        widthConstraint?.isActive = isExpanded
-
         if centerYConstraint == nil, let contentView = window.contentView {
             let constraint = button.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
             constraint.isActive = true
@@ -255,21 +258,11 @@ final class MenuBarHiddenDivider {
         frameObserver = window.publisher(for: \.frame)
             .debounce(for: .milliseconds(80), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.updateWindowID()
-                self?.onFrameChange?()
+                guard let self else { return }
+                self.updateWindowID()
+                self.onFrameChange?()
             }
         updateWindowID()
-    }
-
-    private func findWidthConstraint(for button: NSStatusBarButton) -> NSLayoutConstraint? {
-        guard let contentView = button.window?.contentView else {
-            return nil
-        }
-
-        let container = button.superview
-        return contentView
-            .constraintsAffectingLayout(for: .horizontal)
-            .first { $0.secondItem === container }
     }
 
     private func updateVisibility(_ state: State) {
@@ -278,23 +271,21 @@ final class MenuBarHiddenDivider {
         configureButtonForState(state)
 
         if state == .hidden {
-            widthConstraint?.isActive = true
-            item.length = MenuBarHiddenConstants.dividerExpandedLength
+            item.length = expandedLength
             updateSpacerItems()
             isExpanded = true
             isVisibleDivider = false
         } else {
             removeSpacerItems()
-            widthConstraint?.isActive = false
             item.length = MenuBarHiddenConstants.dividerVisibleLength
-            shrinkWindow(for: item, width: state.windowWidth)
             isExpanded = false
             isVisibleDivider = true
         }
         updateWindowID()
         DispatchQueue.main.async { [weak self] in
-            self?.updateWindowID()
-            self?.onFrameChange?()
+            guard let self else { return }
+            self.updateWindowID()
+            self.onFrameChange?()
         }
     }
 
@@ -307,21 +298,38 @@ final class MenuBarHiddenDivider {
 
         switch state {
         case .hidden:
+            button.target = nil
+            button.action = nil
             button.isEnabled = false
             button.appearsDisabled = true
             button.alphaValue = 0
         case .shown:
+            if kind == .hidden {
+                button.target = self
+                button.action = #selector(handleDividerButtonClick(_:))
+                button.sendAction(on: [.leftMouseUp])
+            } else {
+                button.target = nil
+                button.action = nil
+            }
             button.isEnabled = true
             button.appearsDisabled = false
             button.alphaValue = 1
         }
     }
 
-    private func shrinkWindow(for item: NSStatusItem, width: CGFloat) {
-        guard let window = item.button?.window else { return }
-        var size = window.frame.size
-        size.width = width
-        window.setContentSize(size)
+    @objc private func handleDividerButtonClick(_ sender: NSStatusBarButton) {
+        guard kind == .hidden, isVisibleDivider else { return }
+        NotificationCenter.default.post(name: Self.didClickVisibleDividerNotification, object: self)
+    }
+
+    private var expandedLength: CGFloat {
+        switch kind {
+        case .hidden:
+            MenuBarHiddenConstants.dividerChunkLength
+        case .alwaysHidden:
+            MenuBarHiddenConstants.dividerExpandedLength
+        }
     }
 
     private func updateSpacerItems() {
@@ -331,12 +339,23 @@ final class MenuBarHiddenDivider {
             return
         }
 
+        let spacerLength = expandedLength
         if spacerItems.count != needed {
             removeSpacerItems()
+            let basePosition = kind.preferredBasePosition
+            let defaults = UserDefaults.standard
             spacerItems = (0..<needed).map { index in
+                let autosaveName = "\(kind.autosaveName).Spacer.\(index)"
+                if let basePosition {
+                    // Place chunked spacers immediately left of the divider without triggering single-item eviction.
+                    let spacerPosition = basePosition + Double(index + 1) * 0.01
+                    defaults.set(spacerPosition, forKey: "NSStatusItem Preferred Position \(autosaveName)")
+                    defaults.set(true, forKey: "NSStatusItem Visible \(autosaveName)")
+                    defaults.set(true, forKey: "NSStatusItem VisibleCC \(autosaveName)")
+                }
                 PluginPresentationSafety.prepareForWindowOrdering()
-                let item = NSStatusBar.system.statusItem(withLength: 0)
-                item.autosaveName = "\(kind.autosaveName).Spacer.\(index)"
+                let item = NSStatusBar.system.statusItem(withLength: spacerLength)
+                item.autosaveName = autosaveName
 
                 if let button = item.button {
                     configureButton(button)
@@ -346,7 +365,7 @@ final class MenuBarHiddenDivider {
             }
         }
 
-        spacerItems.forEach { $0.length = MenuBarHiddenConstants.dividerExpandedLength }
+        spacerItems.forEach { $0.length = spacerLength }
     }
 
     private func removeSpacerItems() {
@@ -358,14 +377,21 @@ final class MenuBarHiddenDivider {
     }
 
     private func requiredSpacerCount() -> Int {
-        let maxScreenWidth = NSScreen.screens.map(\.frame.width).max() ?? 6000
-        guard maxScreenWidth > 5120 else { return 0 }
+        switch kind {
+        case .hidden:
+            let maxScreenWidth = NSScreen.screens.map(\.frame.width).max() ?? 2560
+            let remaining = max(1280, maxScreenWidth - MenuBarHiddenConstants.dividerChunkLength)
+            return Int(ceil(remaining / MenuBarHiddenConstants.dividerChunkLength))
+        case .alwaysHidden:
+            let maxScreenWidth = NSScreen.screens.map(\.frame.width).max() ?? 6000
+            guard maxScreenWidth > 5120 else { return 0 }
 
-        let desiredWidth = maxScreenWidth * 3
-        let remaining = desiredWidth - MenuBarHiddenConstants.dividerExpandedLength
-        guard remaining > 0 else { return 0 }
+            let desiredWidth = maxScreenWidth * 3
+            let remaining = desiredWidth - MenuBarHiddenConstants.dividerExpandedLength
+            guard remaining > 0 else { return 0 }
 
-        return Int(ceil(remaining / MenuBarHiddenConstants.dividerExpandedLength))
+            return Int(ceil(remaining / MenuBarHiddenConstants.dividerExpandedLength))
+        }
     }
 
     private func updateWindowID() {
@@ -384,14 +410,5 @@ final class MenuBarHiddenDivider {
     private enum State {
         case hidden
         case shown
-
-        var windowWidth: CGFloat {
-            switch self {
-            case .hidden:
-                MenuBarHiddenConstants.dividerExpandedLength
-            case .shown:
-                MenuBarHiddenConstants.dividerVisibleLength
-            }
-        }
     }
 }

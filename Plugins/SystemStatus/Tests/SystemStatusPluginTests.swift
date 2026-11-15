@@ -92,7 +92,7 @@ final class SystemStatusPluginTests: XCTestCase {
 
         XCTAssertEqual(restoredController.configuration.panelItems.map(\.kind).first, .battery)
         XCTAssertFalse(restoredController.configuration.panelItems.first { $0.kind == .gpu }?.isVisible ?? true)
-        XCTAssertEqual(restoredController.configuration.visibleMenuBarMetricKinds, [.memory, .cpu])
+        XCTAssertEqual(restoredController.configuration.visibleMenuBarMetricKinds, [.memory, .cpu, .network])
         XCTAssertEqual(restoredController.configuration.menuBarItems.first?.values, [.swap, .usage])
         XCTAssertEqual(
             restoredController.configuration.menuBarItems.first?.valueArrangement,
@@ -328,12 +328,32 @@ final class SystemStatusPluginTests: XCTestCase {
         XCTAssertEqual(destinationController.configuration, originalConfiguration)
     }
 
+    func testDefaultConfigurationEnablesMinimalStackedNetworkAndFocusedPanel() {
+        let storage = SystemStatusMemoryPluginStorage()
+        let controller = SystemStatusSettingsController(
+            store: SystemStatusPluginStorageConfigurationStore(storage: storage)
+        )
+
+        XCTAssertEqual(controller.configuration.visiblePanelMetricKinds, [.cpu, .network, .memory, .topProcesses])
+        XCTAssertEqual(controller.configuration.visibleMenuBarMetricKinds, [.network])
+        XCTAssertEqual(controller.configuration.menuBarLayout, .minimal)
+        let networkItem = controller.configuration.menuBarItems.first { $0.kind == .network }
+        XCTAssertEqual(networkItem?.style, .minimal)
+        XCTAssertEqual(networkItem?.valueArrangement, .stacked)
+        XCTAssertEqual(networkItem?.values, [.download, .upload])
+    }
+
     func testViewModelMergesDiskCapacityAndActivitySamples() async throws {
         let viewModel = SystemStatusViewModel(
             sampler: StubSystemStatusSampler(),
             historyStore: StubSystemStatusHistoryStore(),
             schedule: .test
         )
+        var configuration = SystemStatusConfiguration.default
+        if let diskIndex = configuration.panelItems.firstIndex(where: { $0.kind == .disk }) {
+            configuration.panelItems[diskIndex].isVisible = true
+        }
+        viewModel.configure(configuration)
 
         await viewModel.refreshSnapshotNow(referenceDate: Date(timeIntervalSince1970: 2_000))
 

@@ -2,35 +2,215 @@ import Foundation
 import MacToolsPluginKit
 import Security
 
+/// Controls what text format gets copied to the clipboard after a successful upload.
+enum R2CopyFormat: String, Codable, Equatable, Sendable, CaseIterable {
+    case url
+    case markdown
+
+    var title: String {
+        switch self {
+        case .url:
+            return "URL 链接"
+        case .markdown:
+            return "Markdown"
+        }
+    }
+
+    func formatted(url: URL) -> String {
+        switch self {
+        case .url:
+            return url.absoluteString
+        case .markdown:
+            return "![](\(url.absoluteString))"
+        }
+    }
+}
+
+/// Controls how uploaded image assets are transcoded before sending to S3 storage.
+enum R2ImageOutputFormat: String, Codable, Equatable, Sendable, CaseIterable {
+    case original
+    case webp
+    case jpeg
+    case png
+
+    var title: String {
+        switch self {
+        case .original:
+            return "原格式"
+        case .webp:
+            return "WebP"
+        case .jpeg:
+            return "JPEG"
+        case .png:
+            return "PNG"
+        }
+    }
+}
+
+/// Persisted record of a completed upload for quick menu-bar and settings re-copy.
+struct R2UploadHistoryEntry: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let objectKey: String
+    let publicURL: String?
+    let markdownURL: String?
+    let uploadedAt: Date
+    let byteCount: Int
+
+    var displayName: String {
+        let candidate = (objectKey as NSString).lastPathComponent
+        return candidate.isEmpty ? objectKey : candidate
+    }
+
+    func copyText(for format: R2CopyFormat) -> String? {
+        guard let publicURL else { return nil }
+        switch format {
+        case .url:
+            return publicURL
+        case .markdown:
+            return markdownURL ?? "![](\(publicURL))"
+        }
+    }
+}
+
 struct R2Configuration: Equatable, Sendable {
     var accountID: String
+    var endpointURL: String
+    var region: String
     var bucket: String
     var accessKeyID: String
     var publicBaseURL: String
     var objectPrefix: String
+    var copyFormat: R2CopyFormat
+    var imageFormat: R2ImageOutputFormat
+    var imageQuality: Int
+    var maxImageWidth: Int
+    var stripMetadata: Bool
+    var usesDatePath: Bool
+    var silentUpload: Bool
+
+    init(
+        accountID: String,
+        bucket: String,
+        accessKeyID: String,
+        publicBaseURL: String,
+        objectPrefix: String,
+        endpointURL: String = "",
+        region: String = "",
+        copyFormat: R2CopyFormat = .url,
+        imageFormat: R2ImageOutputFormat = .original,
+        imageQuality: Int = 85,
+        maxImageWidth: Int = 0,
+        stripMetadata: Bool = true,
+        usesDatePath: Bool = true,
+        silentUpload: Bool = true
+    ) {
+        self.accountID = accountID
+        self.endpointURL = endpointURL
+        self.region = region
+        self.bucket = bucket
+        self.accessKeyID = accessKeyID
+        self.publicBaseURL = publicBaseURL
+        self.objectPrefix = objectPrefix
+        self.copyFormat = copyFormat
+        self.imageFormat = imageFormat
+        self.imageQuality = imageQuality
+        self.maxImageWidth = maxImageWidth
+        self.stripMetadata = stripMetadata
+        self.usesDatePath = usesDatePath
+        self.silentUpload = silentUpload
+    }
+
+    var hasCustomEndpoint: Bool {
+        !endpointURL.trimmed.isEmpty
+    }
+
+    var hasValidEndpoint: Bool {
+        Self.isValidEndpointURL(endpointURL)
+    }
+
+    // Use standard S3 default region for custom endpoints when left blank, preserving R2 "auto" otherwise.
+    var resolvedRegion: String {
+        let trimmedRegion = region.trimmed
+        if !trimmedRegion.isEmpty {
+            return trimmedRegion
+        }
+        return hasCustomEndpoint ? "us-east-1" : "auto"
+    }
 
     var isComplete: Bool {
-        !accountID.trimmed.isEmpty && !bucket.trimmed.isEmpty && !accessKeyID.trimmed.isEmpty
+        let hasHost = hasCustomEndpoint ? hasValidEndpoint : !accountID.trimmed.isEmpty
+        return hasHost && !bucket.trimmed.isEmpty && !accessKeyID.trimmed.isEmpty
+    }
+
+    static func isValidEndpointURL(_ value: String) -> Bool {
+        let trimmed = value.trimmed
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              components.user == nil,
+              components.password == nil else {
+            return false
+        }
+        return R2PublicURLValidator.baseURL(from: trimmed) != nil
+    }
+
+    /// Returns an upload-time copy with `yyyy/MM/dd` appended to `objectPrefix` when date paths are active.
+    func effectiveConfiguration(at date: Date) -> R2Configuration {
+        guard usesDatePath else { return self }
+        let dateSegment = Self.datePathSegment(for: date)
+        let basePrefix = (try? R2ObjectPrefixValidator.normalizedPrefix(from: objectPrefix)) ?? objectPrefix.trimmed
+        var updated = self
+        updated.objectPrefix = basePrefix.isEmpty ? dateSegment : "\(basePrefix)/\(dateSegment)"
+        return updated
+    }
+
+    private static func datePathSegment(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy/MM/dd"
+        return formatter.string(from: date)
     }
 }
 
 @MainActor
 final class R2ConfigurationStore: ObservableObject {
     @Published var accountID: String
+    @Published var endpointURL: String
+    @Published var region: String
     @Published var bucket: String
     @Published var accessKeyID: String
     @Published var publicBaseURL: String
     @Published var objectPrefix: String
+    @Published var copyFormat: R2CopyFormat
+    @Published var imageFormat: R2ImageOutputFormat
+    @Published var imageQuality: Int
+    @Published var maxImageWidth: Int
+    @Published var stripMetadata: Bool
+    @Published var usesDatePath: Bool
+    @Published var silentUpload: Bool
     @Published var secretAccessKey = ""
     @Published private(set) var hasStoredSecret = false
+    @Published private(set) var uploadHistory: [R2UploadHistoryEntry] = []
     @Published var errorMessage: String?
+
+    private static let maxHistoryCount = 10
 
     private enum Key {
         static let accountID = "account-id"
+        static let endpointURL = "endpoint-url"
+        static let region = "region"
         static let bucket = "bucket"
         static let accessKeyID = "access-key-id"
         static let publicBaseURL = "public-base-url"
         static let objectPrefix = "object-prefix"
+        static let copyFormat = "copy-format"
+        static let imageFormat = "image-format"
+        static let imageQuality = "image-quality"
+        static let maxImageWidth = "max-image-width"
+        static let stripMetadata = "strip-metadata"
+        static let usesDatePath = "uses-date-path"
+        static let silentUpload = "silent-upload"
+        static let uploadHistory = "upload-history"
         static let retiredPreservesFileName = "preserves-file-name"
     }
 
@@ -48,10 +228,24 @@ final class R2ConfigurationStore: ObservableObject {
         self.secrets = secrets
         self.localization = localization
         accountID = storage.string(forKey: Key.accountID) ?? ""
+        endpointURL = storage.string(forKey: Key.endpointURL) ?? ""
+        region = storage.string(forKey: Key.region) ?? ""
         bucket = storage.string(forKey: Key.bucket) ?? ""
         accessKeyID = storage.string(forKey: Key.accessKeyID) ?? ""
         publicBaseURL = storage.string(forKey: Key.publicBaseURL) ?? ""
         objectPrefix = storage.string(forKey: Key.objectPrefix) ?? ""
+        copyFormat = storage.string(forKey: Key.copyFormat)
+            .flatMap(R2CopyFormat.init(rawValue:)) ?? .url
+        imageFormat = storage.string(forKey: Key.imageFormat)
+            .flatMap(R2ImageOutputFormat.init(rawValue:)) ?? .original
+        let storedQuality = (storage.object(forKey: Key.imageQuality) as? Int) ?? 85
+        imageQuality = min(100, max(10, storedQuality))
+        let storedWidth = (storage.object(forKey: Key.maxImageWidth) as? Int) ?? 0
+        maxImageWidth = max(0, storedWidth)
+        stripMetadata = (storage.object(forKey: Key.stripMetadata) as? Bool) ?? true
+        usesDatePath = (storage.object(forKey: Key.usesDatePath) as? Bool) ?? true
+        silentUpload = (storage.object(forKey: Key.silentUpload) as? Bool) ?? true
+        uploadHistory = Self.decodeHistory(from: storage.data(forKey: Key.uploadHistory))
         storage.removeObject(forKey: Key.retiredPreservesFileName)
         do {
             hasStoredSecret = try secrets.containsSecret()
@@ -66,8 +260,25 @@ final class R2ConfigurationStore: ObservableObject {
             bucket: bucket.trimmed,
             accessKeyID: accessKeyID.trimmed,
             publicBaseURL: publicBaseURL.trimmed,
-            objectPrefix: objectPrefix.trimmed
+            objectPrefix: objectPrefix.trimmed,
+            endpointURL: endpointURL.trimmed,
+            region: region.trimmed,
+            copyFormat: copyFormat,
+            imageFormat: imageFormat,
+            imageQuality: min(100, max(10, imageQuality)),
+            maxImageWidth: max(0, maxImageWidth),
+            stripMetadata: stripMetadata,
+            usesDatePath: usesDatePath,
+            silentUpload: silentUpload
         )
+    }
+
+    var endpointURLValidationMessage: String? {
+        let value = endpointURL.trimmed
+        guard !value.isEmpty else { return nil }
+        return R2Configuration.isValidEndpointURL(value)
+            ? nil
+            : "请输入以 http:// 或 https:// 开头的有效 S3 Endpoint。"
     }
 
     var publicBaseURLValidationMessage: String? {
@@ -91,13 +302,25 @@ final class R2ConfigurationStore: ObservableObject {
     }
 
     func save() {
+        if let endpointError = endpointURLValidationMessage {
+            errorMessage = endpointError
+            return
+        }
         let previous = portableStore.currentValues()
         guard portableStore.commit([
-            Key.bucket: .string(bucket.trimmed), Key.publicBaseURL: .string(publicBaseURL.trimmed), Key.objectPrefix: .string(objectPrefix.trimmed)
-        ]) else { errorMessage = PluginKitLocalization.actionInvalidParameters; return }
+            Key.bucket: .string(bucket.trimmed),
+            Key.publicBaseURL: .string(publicBaseURL.trimmed),
+            Key.objectPrefix: .string(objectPrefix.trimmed),
+        ]) else {
+            errorMessage = PluginKitLocalization.actionInvalidParameters
+            return
+        }
         if previous != portableStore.currentValues() { onPersistentPreferencesChange?() }
         storage.set(accountID.trimmed, forKey: Key.accountID)
+        storage.set(endpointURL.trimmed, forKey: Key.endpointURL)
+        storage.set(region.trimmed, forKey: Key.region)
         storage.set(accessKeyID.trimmed, forKey: Key.accessKeyID)
+        persistOptions()
         do {
             if !secretAccessKey.trimmed.isEmpty {
                 try secrets.saveSecret(secretAccessKey)
@@ -108,6 +331,56 @@ final class R2ConfigurationStore: ObservableObject {
         } catch {
             errorMessage = localizedMessage(for: error)
         }
+    }
+
+    /// Persists workflow toggles and preprocessing parameters immediately without re-writing credentials.
+    func persistOptions() {
+        let clampedQuality = min(100, max(10, imageQuality))
+        let clampedWidth = max(0, maxImageWidth)
+        imageQuality = clampedQuality
+        maxImageWidth = clampedWidth
+        storage.set(copyFormat.rawValue, forKey: Key.copyFormat)
+        storage.set(imageFormat.rawValue, forKey: Key.imageFormat)
+        storage.set(clampedQuality, forKey: Key.imageQuality)
+        storage.set(clampedWidth, forKey: Key.maxImageWidth)
+        storage.set(stripMetadata, forKey: Key.stripMetadata)
+        storage.set(usesDatePath, forKey: Key.usesDatePath)
+        storage.set(silentUpload, forKey: Key.silentUpload)
+    }
+
+    func recordUpload(result: R2UploadResult, byteCount: Int, uploadedAt: Date = Date()) {
+        let publicURLString = result.url?.absoluteString
+        let markdownString = result.url.map { R2CopyFormat.markdown.formatted(url: $0) }
+        let entry = R2UploadHistoryEntry(
+            id: UUID().uuidString,
+            objectKey: result.objectKey,
+            publicURL: publicURLString,
+            markdownURL: markdownString,
+            uploadedAt: uploadedAt,
+            byteCount: max(0, byteCount)
+        )
+        var nextHistory = uploadHistory.filter { $0.objectKey != result.objectKey }
+        nextHistory.insert(entry, at: 0)
+        if nextHistory.count > Self.maxHistoryCount {
+            nextHistory = Array(nextHistory.prefix(Self.maxHistoryCount))
+        }
+        uploadHistory = nextHistory
+        if let encoded = try? JSONEncoder().encode(nextHistory) {
+            storage.set(encoded, forKey: Key.uploadHistory)
+        }
+    }
+
+    func clearHistory() {
+        uploadHistory = []
+        storage.removeObject(forKey: Key.uploadHistory)
+    }
+
+    private static func decodeHistory(from data: Data?) -> [R2UploadHistoryEntry] {
+        guard let data,
+              let entries = try? JSONDecoder().decode([R2UploadHistoryEntry].self, from: data) else {
+            return []
+        }
+        return Array(entries.prefix(maxHistoryCount))
     }
 
     var onPersistentPreferencesChange: (() -> Void)?

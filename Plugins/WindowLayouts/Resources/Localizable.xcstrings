@@ -16940,6 +16940,391 @@
           }
         }
       }
+    },
+    "settings.overlay.sectionTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لوحة التخطيط السريع"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schnelllayout-Overlay"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Layout Overlay"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel de diseño rápido"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panneau de disposition rapide"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クイックレイアウトオーバーレイ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "빠른 레이아웃 오버레이"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Painel de layout rápido"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Панель быстрого размещения"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hızlı Yerleşim Paneli"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速布局面板"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速佈局面板"
+          }
+        }
+      }
+    },
+    "settings.overlay.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط الاختصار لفتح طبقة التخطيط ذات المفتاح الواحد في وسط النافذة النشطة، ثم اضغط مفتاحاً واحداً للتقسيم أو التمديد أو المحاذاة أو التوسيط."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drücken Sie das Kürzel, um ein Ein-Tasten-Layout-Overlay zentriert über dem fokussierten Fenster zu öffnen, und drücken Sie dann eine Taste zum Teilen, Überspannen, Andocken oder Zentrieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press the shortcut to open a single-key layout overlay centered on the focused window, then press a single key to tile, span, snap, or center."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulsa el atajo para abrir la superposición de diseño de una sola tecla centrada en la ventana activa y luego pulsa una tecla para dividir, expandir, acoplar o centrar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appuyez sur le raccourci pour ouvrir une superposition de disposition à touche unique centrée sur la fenêtre active, puis appuyez sur une touche pour diviser, étendre, aligner ou centrer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットを押してフォーカス中のウィンドウ中央に単一キーのレイアウトオーバーレイを表示し、単一キーで分割・画面横断・スナップ・中央配置を実行します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "단축키를 눌러 활성 창 중앙에 단일 키 레이아웃 오버레이를 연 다음 단일 키로 분할, 화면 확장, 맞춤 또는 가운데 배치를 실행합니다."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pressione o atalho para abrir uma sobreposição de layout de tecla única centralizada na janela em foco e pressione uma tecla para dividir, estender, ajustar ou centralizar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите сочетание клавиш, чтобы открыть оверлей размещения по центру активного окна, затем нажмите одну клавишу для разделения, растягивания, привязки или центрирования."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odaklanılan pencerenin ortasında tek tuşlu yerleşim katmanını açmak için kısayola basın, ardından bölmek, yaymak, yaslamak veya ortalamak için tek bir tuşa basın."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下快捷键在聚焦窗口居中呼出单键布局浮层，随后按单键执行半屏、跨屏、贴边或居中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下快速鍵在焦點視窗置中顯示單鍵佈局浮層，接著按單鍵執行半分割、跨螢幕、貼邊或置中。"
+          }
+        }
+      }
+    },
+    "shortcut.toggleOverlay.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار/إخفاء لوحة تخطيط النوافذ"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fensterlayout-Overlay umschalten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Window Layout Overlay"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar u ocultar panel de diseño de ventanas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher/masquer le panneau de disposition"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウィンドウレイアウトパネルを切り替え"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "창 레이아웃 오버레이 전환"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alternar painel de layout de janelas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключить панель размещения окон"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pencere Yerleşim Panelini Aç/Kapat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "呼出窗口布局面板"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示視窗佈局面板"
+          }
+        }
+      }
+    },
+    "shortcut.toggleOverlay.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعرض طبقة تخطيط بمفتاح واحد في وسط النافذة النشطة (اضغط مجدداً أو Esc للإغلاق)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt ein Ein-Tasten-Layout-Overlay zentriert auf dem fokussierten Fenster an (erneut drücken oder Esc zum Schließen)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a single-key layout overlay centered on the focused window (press again or Esc to dismiss)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muestra una superposición de diseño de una sola tecla centrada en la ventana activa (pulsa de nuevo o Esc para cerrar)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Affiche une superposition de disposition à touche unique centrée sur la fenêtre active (appuyez à nouveau ou sur Échap pour fermer)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォーカス中のウィンドウ中央に単一キーのレイアウトオーバーレイを表示します（もう一度押すか Esc で閉じます）。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "활성 창 중앙에 단일 키 레이아웃 오버레이를 표시합니다(다시 누르거나 Esc 키로 닫기)."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exibe uma sobreposição de layout de tecla única centralizada na janela em foco (pressione novamente ou Esc para fechar)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показывает одноклавишный оверлей размещения по центру активного окна (нажмите ещё раз или Esc для закрытия)."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odaklanılan pencerenin ortasında tek tuşlu yerleşim katmanını gösterir (kapatmak için yeniden basın veya Esc tuşuna basın)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在当前聚焦窗口居中显示单键布局浮层（再次按下或按 Esc 关闭）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在目前焦點視窗置中顯示單鍵佈局浮層（再次按下或按 Esc 關閉）。"
+          }
+        }
+      }
+    },
+    "shortcut.toggleOverlay.controlTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختصار لوحة التخطيط"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout-Overlay-Kürzel"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout Overlay Shortcut"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atajo del panel de diseño"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raccourci du panneau de disposition"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトオーバーレイのショートカット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "레이아웃 오버레이 단축키"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atalho do painel de layout"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетание панели размещения"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yerleşim Paneli Kısayolu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "布局面板快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "佈局面板快速鍵"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

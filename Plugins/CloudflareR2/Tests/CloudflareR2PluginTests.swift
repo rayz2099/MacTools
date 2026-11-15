@@ -21,6 +21,25 @@ final class CloudflareR2PluginTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    func testShortcutAndActionDefinitionsIncludeClipboardAndFileUpload() {
+        let harness = makeHarness()
+        let shortcutIDs = Set(harness.plugin.shortcutDefinitions.map(\.id))
+        let expectedIDs: Set<String> = [
+            CloudflareR2Plugin.ShortcutID.uploadClipboard,
+            CloudflareR2Plugin.ShortcutID.upload,
+        ]
+        XCTAssertEqual(shortcutIDs, expectedIDs)
+
+        let pairs = harness.plugin.actionDefinitions.map { ($0.key.actionID, $0) }
+        let actionsByID = Dictionary(uniqueKeysWithValues: pairs)
+        let clipboardAction = actionsByID[CloudflareR2Plugin.ShortcutID.uploadClipboard]
+        let fileAction = actionsByID[CloudflareR2Plugin.ShortcutID.upload]
+        XCTAssertNotNil(clipboardAction)
+        XCTAssertNotNil(fileAction)
+        XCTAssertTrue(clipboardAction?.capabilities.contains(.foregroundInteractive) == true)
+        XCTAssertTrue(fileAction?.capabilities.contains(.foregroundInteractive) == true)
+    }
+
     func testMenuUploadDoesNotImplicitlySavePartialConfigurationOrSecret() async {
         let h = makeHarness(fileURL: URL(fileURLWithPath: "/tmp/file.txt"))
         h.store.secretAccessKey = "half-written"
@@ -161,11 +180,105 @@ final class CloudflareR2PluginTests: XCTestCase {
         XCTAssertEqual(h.plugin.status, .idle)
     }
 
+    func testSilentUploadUsesDatePathCopiesMarkdownAndSkipsModals() async throws {
+        var components = DateComponents(year: 2026, month: 11, day: 14, hour: 12)
+        components.timeZone = .current
+        let fixedDate = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: components))
+        let publicURL = try XCTUnwrap(
+            URL(string: "http://api.minio.internal.linran.top/image/u-pic/2026/11/14/abc123_photo.png")
+        )
+        let uploader = R2UploaderMock(
+            outcome: .success(
+                R2UploadResult(objectKey: "u-pic/2026/11/14/abc123_photo.png", url: publicURL)
+            )
+        )
+        let h = makeHarness(
+            silentUpload: true,
+            usesDatePath: true,
+            objectPrefix: "u-pic",
+            copyFormat: .markdown,
+            uploader: uploader,
+            now: { fixedDate }
+        )
+
+        _ = try await h.plugin.beginUpload(URL(fileURLWithPath: "/tmp/photo.png")).value
+
+        let sentConfigs = await uploader.configurations
+        let sentNames = await uploader.objectNames
+        XCTAssertTrue(h.progressPresenter.requestedFileNames.isEmpty)
+        XCTAssertTrue(h.progressPresenter.progressFileNames.isEmpty)
+        XCTAssertTrue(h.progressPresenter.conflictingFileNames.isEmpty)
+        XCTAssertEqual(sentConfigs.first?.objectPrefix, "u-pic/2026/11/14")
+        XCTAssertEqual(sentNames.first??.hasSuffix("_photo.png"), true)
+        XCTAssertEqual(h.clipboard.values, ["![](\(publicURL.absoluteString))"])
+        XCTAssertTrue(h.notifier.notifications.isEmpty)
+        XCTAssertEqual(h.store.uploadHistory.count, 1)
+    }
+
+    func testClipboardImageUploadCopiesURLAndPopulatesHistoryControl() async throws {
+        let publicURL = try XCTUnwrap(URL(string: "https://cdn.example.com/u-pic/clip.png"))
+        let uploader = R2UploaderMock(
+            outcome: .success(R2UploadResult(objectKey: "u-pic/clip.png", url: publicURL))
+        )
+        let clipboardReader = R2ClipboardReaderMock(
+            payload: .imageData(Data([0x89, 0x50, 0x4E, 0x47]), suggestedName: "clipboard.png")
+        )
+        let preprocessor = R2ImagePreprocessorMock()
+        let h = makeHarness(
+            silentUpload: true,
+            usesDatePath: false,
+            objectPrefix: "u-pic",
+            copyFormat: .url,
+            uploader: uploader,
+            clipboardReader: clipboardReader,
+            imagePreprocessor: preprocessor
+        )
+
+        h.plugin.handleShortcutAction(id: CloudflareR2Plugin.ShortcutID.uploadClipboard)
+        await waitUntil { !h.clipboard.values.isEmpty }
+
+        XCTAssertEqual(preprocessor.clipboardCalls, 1)
+        XCTAssertEqual(h.clipboard.values, [publicURL.absoluteString])
+        let entry = try XCTUnwrap(h.store.uploadHistory.first)
+        h.plugin.handleAction(.setDisclosureExpanded(true))
+        let controls = h.plugin.rowState.detail?.controls ?? []
+        let historyControlID = "\(CloudflareR2Plugin.ControlID.copyHistoryPrefix)\(entry.id)"
+        XCTAssertTrue(controls.contains { $0.id == historyControlID })
+
+        h.plugin.handleAction(.invokeAction(controlID: historyControlID))
+        XCTAssertEqual(h.clipboard.values, [publicURL.absoluteString, publicURL.absoluteString])
+    }
+
+    func testEmptyClipboardSetsFailedStatusWithoutPreprocessingOrUpload() {
+        let clipboardReader = R2ClipboardReaderMock(payload: nil)
+        let preprocessor = R2ImagePreprocessorMock()
+        let h = makeHarness(
+            silentUpload: true,
+            clipboardReader: clipboardReader,
+            imagePreprocessor: preprocessor
+        )
+
+        h.plugin.handleAction(.invokeAction(controlID: CloudflareR2Plugin.ControlID.uploadClipboard))
+
+        if case .failed = h.plugin.status {
+            XCTAssertEqual(preprocessor.clipboardCalls, 0)
+            XCTAssertEqual(preprocessor.fileCalls, 0)
+        } else {
+            XCTFail("Expected failed status when clipboard has no uploadable content")
+        }
+    }
+
     private func makeHarness(
         configured: Bool = true, fileURL: URL? = nil,
+        silentUpload: Bool = false, usesDatePath: Bool = false,
+        endpointURL: String = "", region: String = "",
+        objectPrefix: String = "", copyFormat: R2CopyFormat = .url,
         uploader: R2UploaderMock = R2UploaderMock(
             outcome: .success(R2UploadResult(objectKey: "file.txt", url: nil))),
         filePicker: (@MainActor @Sendable () -> URL?)? = nil, copyLinkOnNotification: Bool = true,
+        clipboardReader: R2ClipboardReaderMock? = nil,
+        imagePreprocessor: R2ImagePreprocessorMock = R2ImagePreprocessorMock(),
+        now: (@Sendable () -> Date)? = nil,
         terminalStatusDuration: Duration? = nil, objectNameOverride: String? = nil,
         objectNames: [String] = [],
         objectChecker: R2ObjectCheckerMock = R2ObjectCheckerMock(results: [false]),
@@ -173,9 +286,21 @@ final class CloudflareR2PluginTests: XCTestCase {
         mutateConfigurationOnConflict: Bool = false,
         resourceBundle: Bundle = .main
     ) -> Harness {
-        let storage = R2MemoryStorage(
-            values: configured
-                ? ["account-id": "account", "bucket": "bucket", "access-key-id": "access"] : [:])
+        let resolvedClipboardReader = clipboardReader ?? R2ClipboardReaderMock()
+        let initialValues: [String: Any] = configured
+            ? [
+                "account-id": "account",
+                "endpoint-url": endpointURL,
+                "region": region,
+                "bucket": "bucket",
+                "access-key-id": "access",
+                "object-prefix": objectPrefix,
+                "copy-format": copyFormat.rawValue,
+                "silent-upload": silentUpload,
+                "uses-date-path": usesDatePath,
+            ]
+            : [:]
+        let storage = R2MemoryStorage(values: initialValues)
         let secrets = R2SecretStoreMock(secret: configured ? "stored-secret" : nil)
         let localization = PluginLocalization(bundle: resourceBundle)
         let store = R2ConfigurationStore(
@@ -197,7 +322,9 @@ final class CloudflareR2PluginTests: XCTestCase {
                 storage: storage
             ),
             uploader: uploader, objectChecker: objectChecker, configurationStore: store,
-            filePicker: picker, clipboard: clipboard, completionNotifier: notifier,
+            filePicker: picker, clipboard: clipboard, clipboardReader: resolvedClipboardReader,
+            imagePreprocessor: imagePreprocessor, now: now,
+            completionNotifier: notifier,
             progressPresenter: progressPresenter, terminalStatusDuration: terminalStatusDuration)
         return Harness(
             plugin: plugin, store: store, secrets: secrets, clipboard: clipboard, notifier: notifier,
@@ -315,6 +442,40 @@ private actor R2ObjectCheckerMock: R2ObjectChecking {
 private final class R2ClipboardMock: R2ClipboardWriting {
     private(set) var values: [String] = []
     func copy(_ value: String) { values.append(value) }
+}
+
+@MainActor
+private final class R2ClipboardReaderMock: R2ClipboardReading {
+    var payload: R2ClipboardPayload?
+    init(payload: R2ClipboardPayload? = nil) { self.payload = payload }
+    func readPayload() -> R2ClipboardPayload? { payload }
+}
+
+private final class R2ImagePreprocessorMock: R2ImagePreprocessing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var fileCount = 0
+    private var clipboardCount = 0
+
+    var fileCalls: Int { lock.withLock { fileCount } }
+    var clipboardCalls: Int { lock.withLock { clipboardCount } }
+
+    func preprocess(fileURL: URL, configuration: R2Configuration) throws -> R2PreprocessedUploadFile {
+        lock.withLock { fileCount += 1 }
+        return R2PreprocessedUploadFile(fileURL: fileURL, isTemporary: false, byteCount: 64)
+    }
+
+    func preprocessClipboardImage(
+        data: Data,
+        suggestedName: String,
+        configuration: R2Configuration
+    ) throws -> R2PreprocessedUploadFile {
+        lock.withLock { clipboardCount += 1 }
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension((suggestedName as NSString).pathExtension)
+        try data.write(to: tempURL)
+        return R2PreprocessedUploadFile(fileURL: tempURL, isTemporary: true, byteCount: data.count)
+    }
 }
 
 @MainActor

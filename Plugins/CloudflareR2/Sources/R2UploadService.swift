@@ -70,20 +70,25 @@ struct R2UploadService: R2Uploading, R2ObjectChecking {
             objectKey: objectKey
         )
         guard let requestURL = R2S3URIEncoder.requestURL(
-            accountID: configuration.accountID,
+            configuration: configuration,
             canonicalURI: canonicalURI
         ) else {
             throw R2UploadError.invalidConfiguration
         }
+        let signingURI = R2S3URIEncoder.signingPath(
+            for: requestURL,
+            objectCanonicalURI: canonicalURI
+        )
         var request = URLRequest(url: requestURL)
         request.httpMethod = "HEAD"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         try R2RequestSigner.sign(
             request: &request,
-            canonicalURI: canonicalURI,
+            canonicalURI: signingURI,
             payloadHash: "UNSIGNED-PAYLOAD",
             accessKeyID: configuration.accessKeyID,
             secretAccessKey: secretAccessKey,
+            region: configuration.resolvedRegion,
             date: now()
         )
         let (_, response) = try await objectCheckClient.data(for: request)
@@ -127,21 +132,26 @@ struct R2UploadService: R2Uploading, R2ObjectChecking {
             objectKey: objectKey
         )
         guard let requestURL = R2S3URIEncoder.requestURL(
-            accountID: configuration.accountID,
+            configuration: configuration,
             canonicalURI: canonicalURI
         ) else {
             throw R2UploadError.invalidConfiguration
         }
+        let signingURI = R2S3URIEncoder.signingPath(
+            for: requestURL,
+            objectCanonicalURI: canonicalURI
+        )
 
         var request = URLRequest(url: requestURL)
         request.httpMethod = "PUT"
         request.setValue(contentType(for: fileURL), forHTTPHeaderField: "Content-Type")
         try R2RequestSigner.sign(
             request: &request,
-            canonicalURI: canonicalURI,
+            canonicalURI: signingURI,
             payloadHash: "UNSIGNED-PAYLOAD",
             accessKeyID: configuration.accessKeyID,
             secretAccessKey: secretAccessKey,
+            region: configuration.resolvedRegion,
             date: now()
         )
 
@@ -157,12 +167,13 @@ struct R2UploadService: R2Uploading, R2ObjectChecking {
             throw R2UploadError.httpStatus(httpResponse.statusCode)
         }
 
+        let publicURL = R2PublicURLValidator.objectURL(
+            objectKey: objectKey,
+            configuration: configuration
+        )
         return R2UploadResult(
             objectKey: objectKey,
-            url: R2PublicURLValidator.objectURL(
-                objectKey: objectKey,
-                baseURLString: configuration.publicBaseURL
-            )
+            url: publicURL
         )
     }
 
@@ -235,6 +246,23 @@ enum R2S3URIEncoder {
         "/\(encode(bucket, preservingSlashes: false))/\(encode(objectKey, preservingSlashes: true))"
     }
 
+    static func requestURL(configuration: R2Configuration, canonicalURI: String) -> URL? {
+        if configuration.hasCustomEndpoint {
+            let rawEndpoint = configuration.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard R2Configuration.isValidEndpointURL(rawEndpoint),
+                  var components = URLComponents(string: rawEndpoint) else {
+                return nil
+            }
+            var basePath = components.percentEncodedPath
+            while basePath.hasSuffix("/") {
+                basePath.removeLast()
+            }
+            components.percentEncodedPath = basePath + canonicalURI
+            return components.url
+        }
+        return requestURL(accountID: configuration.accountID, canonicalURI: canonicalURI)
+    }
+
     static func requestURL(accountID: String, canonicalURI: String) -> URL? {
         guard !accountID.isEmpty else { return nil }
         var components = URLComponents()
@@ -242,6 +270,14 @@ enum R2S3URIEncoder {
         components.host = "\(accountID).r2.cloudflarestorage.com"
         components.percentEncodedPath = canonicalURI
         return components.url
+    }
+
+    static func signingPath(for requestURL: URL, objectCanonicalURI: String) -> String {
+        guard let encodedPath = URLComponents(url: requestURL, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              !encodedPath.isEmpty else {
+            return objectCanonicalURI
+        }
+        return encodedPath
     }
 
     static func encode(_ value: String, preservingSlashes: Bool) -> String {
@@ -277,6 +313,23 @@ enum R2PublicURLValidator {
     static func objectURL(objectKey: String, baseURLString: String) -> URL? {
         baseURL(from: baseURLString)?.appendingPathComponent(objectKey)
     }
+
+    static func objectURL(objectKey: String, configuration: R2Configuration) -> URL? {
+        if !configuration.publicBaseURL.isEmpty {
+            return objectURL(objectKey: objectKey, baseURLString: configuration.publicBaseURL)
+        }
+        if configuration.hasCustomEndpoint {
+            let canonicalURI = R2S3URIEncoder.canonicalURI(
+                bucket: configuration.bucket,
+                objectKey: objectKey
+            )
+            return R2S3URIEncoder.requestURL(
+                configuration: configuration,
+                canonicalURI: canonicalURI
+            )
+        }
+        return nil
+    }
 }
 
 enum R2RequestSigner {
@@ -286,21 +339,26 @@ enum R2RequestSigner {
         payloadHash: String,
         accessKeyID: String,
         secretAccessKey: String,
+        region: String = "auto",
         date: Date
     ) throws {
         guard let url = request.url, let host = url.host else {
             throw R2UploadError.invalidConfiguration
         }
 
+        // Preserve non-default port in the Host header so custom S3/MinIO endpoints verify SigV4 cleanly.
+        let hostHeader = url.port.map { "\(host):\($0)" } ?? host
+        let trimmedRegion = region.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedRegion = trimmedRegion.isEmpty ? "auto" : trimmedRegion
         let timestamp = formatted(date, pattern: "yyyyMMdd'T'HHmmss'Z'")
         let day = formatted(date, pattern: "yyyyMMdd")
-        request.setValue(host, forHTTPHeaderField: "Host")
+        request.setValue(hostHeader, forHTTPHeaderField: "Host")
         request.setValue(timestamp, forHTTPHeaderField: "X-Amz-Date")
         request.setValue(payloadHash, forHTTPHeaderField: "X-Amz-Content-Sha256")
 
         let contentType = request.value(forHTTPHeaderField: "Content-Type")
             ?? "application/octet-stream"
-        let canonicalHeaders = "content-type:\(contentType)\nhost:\(host)\nx-amz-content-sha256:\(payloadHash)\nx-amz-date:\(timestamp)\n"
+        let canonicalHeaders = "content-type:\(contentType)\nhost:\(hostHeader)\nx-amz-content-sha256:\(payloadHash)\nx-amz-date:\(timestamp)\n"
         let signedHeaders = "content-type;host;x-amz-content-sha256;x-amz-date"
         let canonicalRequest = [
             request.httpMethod ?? "PUT",
@@ -310,12 +368,12 @@ enum R2RequestSigner {
             signedHeaders,
             payloadHash,
         ].joined(separator: "\n")
-        let scope = "\(day)/auto/s3/aws4_request"
+        let scope = "\(day)/\(resolvedRegion)/s3/aws4_request"
         let canonicalRequestHash = SHA256.hash(data: Data(canonicalRequest.utf8)).hexString
         let stringToSign = "AWS4-HMAC-SHA256\n\(timestamp)\n\(scope)\n\(canonicalRequestHash)"
 
         let dateKey = hmac(key: Data("AWS4\(secretAccessKey)".utf8), value: day)
-        let regionKey = hmac(key: dateKey, value: "auto")
+        let regionKey = hmac(key: dateKey, value: resolvedRegion)
         let serviceKey = hmac(key: regionKey, value: "s3")
         let signingKey = hmac(key: serviceKey, value: "aws4_request")
         let signature = hmac(key: signingKey, value: stringToSign).hexString
@@ -494,6 +552,9 @@ enum R2UploadError: LocalizedError, Equatable {
     case invalidObjectPrefix
     case missingSecret
     case invalidFile
+    case clipboardEmpty
+    case webpEncoderUnavailable
+    case imageProcessingFailed(String)
     case invalidResponse
     case httpStatus(Int)
 
@@ -527,6 +588,12 @@ enum R2UploadError: LocalizedError, Equatable {
             )
         case .invalidFile:
             localization.string("error.file.invalid", defaultValue: "请选择有效的文件。")
+        case .clipboardEmpty:
+            "剪贴板中没有可上传的图片或文件。"
+        case .webpEncoderUnavailable:
+            "未找到 WebP 编码器（/opt/homebrew/bin/cwebp），无法转换为 WebP。"
+        case let .imageProcessingFailed(detail):
+            detail.isEmpty ? "图片预处理失败。" : "图片预处理失败：\(detail)"
         case .invalidResponse:
             localization.string(
                 "error.response.invalid",

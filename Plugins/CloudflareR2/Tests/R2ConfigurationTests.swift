@@ -213,6 +213,105 @@ final class R2ConfigurationTests: XCTestCase {
         XCTAssertFalse(try store.containsSecret())
     }
 
+    func testCustomS3EndpointAndRegionValidationSupportsMinIOWithoutAccountID() async {
+        let minioConfig = R2Configuration(
+            accountID: "",
+            bucket: "image",
+            accessKeyID: "access",
+            publicBaseURL: "",
+            objectPrefix: "u-pic",
+            endpointURL: "http://api.minio.internal.linran.top",
+            region: ""
+        )
+        XCTAssertTrue(minioConfig.hasCustomEndpoint)
+        XCTAssertTrue(minioConfig.hasValidEndpoint)
+        XCTAssertTrue(minioConfig.isComplete)
+        XCTAssertEqual(minioConfig.resolvedRegion, "us-east-1")
+
+        var customRegionConfig = minioConfig
+        customRegionConfig.region = "cn-east-1"
+        XCTAssertEqual(customRegionConfig.resolvedRegion, "cn-east-1")
+
+        await MainActor.run {
+            let store = R2ConfigurationStore(
+                storage: R2MemoryStorage(),
+                secrets: R2SecretStoreMock(secret: nil)
+            )
+            store.endpointURL = "api.minio.internal.linran.top"
+            XCTAssertNotNil(store.endpointURLValidationMessage)
+            store.endpointURL = "https://user:pass@api.minio.internal.linran.top"
+            XCTAssertNotNil(store.endpointURLValidationMessage)
+            store.endpointURL = "http://api.minio.internal.linran.top"
+            XCTAssertNil(store.endpointURLValidationMessage)
+        }
+    }
+
+    func testStoreDefaultsAndEffectiveDatePathConfiguration() async throws {
+        var components = DateComponents(year: 2026, month: 11, day: 14, hour: 12)
+        components.timeZone = .current
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: components))
+
+        await MainActor.run {
+            let store = R2ConfigurationStore(
+                storage: R2MemoryStorage(),
+                secrets: R2SecretStoreMock(secret: nil)
+            )
+            XCTAssertTrue(store.silentUpload)
+            XCTAssertTrue(store.usesDatePath)
+            XCTAssertTrue(store.stripMetadata)
+            XCTAssertEqual(store.imageQuality, 85)
+            XCTAssertEqual(store.maxImageWidth, 0)
+            XCTAssertEqual(store.imageFormat, .original)
+            XCTAssertEqual(store.copyFormat, .url)
+        }
+
+        let prefixed = R2Configuration(
+            accountID: "",
+            bucket: "image",
+            accessKeyID: "ak",
+            publicBaseURL: "",
+            objectPrefix: "u-pic",
+            endpointURL: "http://api.minio.internal.linran.top",
+            usesDatePath: true
+        )
+        XCTAssertEqual(prefixed.effectiveConfiguration(at: date).objectPrefix, "u-pic/2026/11/14")
+
+        var emptyPrefix = prefixed
+        emptyPrefix.objectPrefix = ""
+        XCTAssertEqual(emptyPrefix.effectiveConfiguration(at: date).objectPrefix, "2026/11/14")
+
+        var flatConfig = prefixed
+        flatConfig.usesDatePath = false
+        XCTAssertEqual(flatConfig.effectiveConfiguration(at: date).objectPrefix, "u-pic")
+    }
+
+    func testUploadHistoryCapsAtTenPersistsAndClears() async throws {
+        let storage = await MainActor.run { R2MemoryStorage() }
+        let secrets = R2SecretStoreMock(secret: "secret")
+        let baseURL = try XCTUnwrap(URL(string: "http://api.minio.internal.linran.top/image"))
+
+        await MainActor.run {
+            let store = R2ConfigurationStore(storage: storage, secrets: secrets)
+            for idx in 0..<12 {
+                let key = "u-pic/item-\(idx).png"
+                let url = baseURL.appendingPathComponent(key)
+                let res = R2UploadResult(objectKey: key, url: url)
+                let stamp = Date(timeIntervalSince1970: TimeInterval(1_700_000_000 + idx))
+                store.recordUpload(result: res, byteCount: 100 + idx, uploadedAt: stamp)
+            }
+            XCTAssertEqual(store.uploadHistory.count, 10)
+            XCTAssertEqual(store.uploadHistory.first?.objectKey, "u-pic/item-11.png")
+            XCTAssertEqual(store.uploadHistory.last?.objectKey, "u-pic/item-2.png")
+
+            let reloaded = R2ConfigurationStore(storage: storage, secrets: secrets)
+            XCTAssertEqual(reloaded.uploadHistory.count, 10)
+            XCTAssertEqual(reloaded.uploadHistory.first?.objectKey, "u-pic/item-11.png")
+
+            reloaded.clearHistory()
+            XCTAssertTrue(reloaded.uploadHistory.isEmpty)
+        }
+    }
+
     private func deleteKeychainItem(service: String, account: String) {
         SecItemDelete(
             [
