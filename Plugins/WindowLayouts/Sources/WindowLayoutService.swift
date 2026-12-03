@@ -121,6 +121,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
         let targetFrame: CGRect
         let shouldResize: Bool
         let halfCyclePlan: HalfCyclePlan?
+        let overlayTraversePlan: OverlayTraversePlan?
         let incrementalResizeAxis: IncrementalResizeAxis?
     }
 
@@ -133,6 +134,17 @@ final class WindowLayoutService: WindowLayoutExecuting {
 
     private struct HalfCycleState {
         let plan: HalfCyclePlan
+        let observedFrame: CGRect
+    }
+
+    private struct OverlayTraversePlan {
+        let direction: WindowOverlayHorizontalDirection
+        let screenID: String
+        let targetFrame: CGRect
+    }
+
+    private struct OverlayTraverseState {
+        let plan: OverlayTraversePlan
         let observedFrame: CGRect
     }
 
@@ -153,6 +165,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
     private let waitForFrameSettlement: @MainActor @Sendable (Duration) async throws -> Void
     private let executionGate = WindowLayoutExecutionGate()
     private var halfCycleStates: [WindowIdentity: HalfCycleState] = [:]
+    private var overlayTraverseStates: [WindowIdentity: OverlayTraverseState] = [:]
     private static let frameSettlementDelays: [Duration] = [
         .milliseconds(16),
         .milliseconds(34),
@@ -238,6 +251,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
                 try Task.checkCancellation()
                 try await fullScreenWriter.setFullScreen(!currentWindow.isFullScreen, for: currentWindow)
                 halfCycleStates.removeValue(forKey: currentWindow.identity)
+                overlayTraverseStates.removeValue(forKey: currentWindow.identity)
             }
             return .success(())
         } catch is CancellationError {
@@ -374,7 +388,18 @@ final class WindowLayoutService: WindowLayoutExecuting {
         }
 
         let targetFrame: CGRect
-        let isAtCurrentHalf = matchesHorizontalHalf(
+        let overlayTraversePlan: OverlayTraversePlan
+        let matchesRecordedHalf: Bool
+        if let previous = overlayTraverseStates[window.identity],
+           previous.plan.direction == direction,
+           previous.plan.screenID == currentScreen.id,
+           approximatelyEqual(previous.plan.targetFrame, sameScreenHalf),
+           approximatelyEqual(previous.observedFrame, currentFrame) {
+            matchesRecordedHalf = true
+        } else {
+            matchesRecordedHalf = false
+        }
+        let isAtCurrentHalf = matchesRecordedHalf || matchesHorizontalHalf(
             currentFrame,
             expectedFrame: sameScreenHalf,
             visibleFrame: effectiveCurrent.visibleFrame,
@@ -400,8 +425,20 @@ final class WindowLayoutService: WindowLayoutExecuting {
                 throw WindowLayoutError.frameWriteFailed
             }
             targetFrame = neighborFrame
+            // Record the settled opposite half on the neighbor display so an immediate reverse
+            // traverse works even if the neighbor display also clamps minimum width.
+            overlayTraversePlan = OverlayTraversePlan(
+                direction: direction == .left ? .right : .left,
+                screenID: neighbor.id,
+                targetFrame: neighborFrame
+            )
         } else {
             targetFrame = sameScreenHalf
+            overlayTraversePlan = OverlayTraversePlan(
+                direction: direction,
+                screenID: currentScreen.id,
+                targetFrame: sameScreenHalf
+            )
         }
 
         if targetFrame.size != currentFrame.size, !window.canResize {
@@ -413,6 +450,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
             targetFrame: targetFrame,
             shouldResize: targetFrame.size != currentFrame.size,
             halfCyclePlan: nil,
+            overlayTraversePlan: overlayTraversePlan,
             incrementalResizeAxis: nil
         )
     }
@@ -435,10 +473,23 @@ final class WindowLayoutService: WindowLayoutExecuting {
         let relativeHeight = currentFrame.height / visibleFrame.height
         let expectedX: CGFloat = direction == .left ? 0 : 0.5
         let tolerance: CGFloat = 0.03
-        return abs(relativeX - expectedX) < tolerance
+        if abs(relativeX - expectedX) < tolerance
             && abs(relativeY) < tolerance
             && abs(relativeWidth - 0.5) < tolerance
-            && abs(relativeHeight - 1) < tolerance
+            && abs(relativeHeight - 1) < tolerance {
+            return true
+        }
+        // Minimum-width-constrained windows placed on the right half still anchor at the
+        // midpoint and overhang the right edge, whereas left-aligned full/two-thirds windows
+        // must not be treated as left-half without recorded state.
+        let matchesVerticalAlignment = (approximatelyEqual(currentFrame.minY, expectedFrame.minY)
+            && approximatelyEqual(currentFrame.height, expectedFrame.height))
+            || (abs(relativeY) < tolerance && abs(relativeHeight - 1) < tolerance)
+        return direction == .right
+            && approximatelyEqual(currentFrame.minX, expectedFrame.minX)
+            && currentFrame.width > expectedFrame.width
+            && currentFrame.maxX > visibleFrame.maxX
+            && matchesVerticalAlignment
     }
 
     private func prepare(
@@ -545,11 +596,24 @@ final class WindowLayoutService: WindowLayoutExecuting {
             throw WindowLayoutError.windowCannotResize
         }
 
+        let overlayTraversePlan: OverlayTraversePlan?
+        if (operation == .leftHalf || operation == .rightHalf),
+           halfCyclePlan == nil || halfCyclePlan?.targetIndex == 0 {
+            overlayTraversePlan = OverlayTraversePlan(
+                direction: operation == .leftHalf ? .left : .right,
+                screenID: currentScreen.id,
+                targetFrame: targetFrame
+            )
+        } else {
+            overlayTraversePlan = nil
+        }
+
         return .placement(PreparedPlacement(
             window: window,
             targetFrame: targetFrame,
             shouldResize: targetFrame.size != currentFrame.size,
             halfCyclePlan: halfCyclePlan,
+            overlayTraversePlan: overlayTraversePlan,
             incrementalResizeAxis: incrementalResizeAxis
         ))
     }
@@ -581,6 +645,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
             targetFrame: targetFrame,
             shouldResize: targetFrame.size != currentFrame.size,
             halfCyclePlan: nil,
+            overlayTraversePlan: nil,
             incrementalResizeAxis: nil
         )
     }
@@ -653,6 +718,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
             // user can undo the visible change even though this command failed.
             history.record(currentFrame, for: currentWindow)
             halfCycleStates.removeValue(forKey: currentWindow.identity)
+            overlayTraverseStates.removeValue(forKey: currentWindow.identity)
             throw WindowLayoutError.frameWriteFailed
         }
         history.record(currentFrame, for: currentWindow)
@@ -663,6 +729,14 @@ final class WindowLayoutService: WindowLayoutExecuting {
             )
         } else {
             halfCycleStates.removeValue(forKey: currentWindow.identity)
+        }
+        if let traversePlan = placement.overlayTraversePlan {
+            overlayTraverseStates[currentWindow.identity] = OverlayTraverseState(
+                plan: traversePlan,
+                observedFrame: observedFrame
+            )
+        } else {
+            overlayTraverseStates.removeValue(forKey: currentWindow.identity)
         }
         if !approximatelyEqual(observedFrame.size, placement.targetFrame.size) {
             throw WindowLayoutError.windowSizeConstrained
@@ -760,6 +834,7 @@ final class WindowLayoutService: WindowLayoutExecuting {
         guard !approximatelyEqual(observedFrame, originalFrame) else { return }
         history.record(originalFrame, for: window)
         halfCycleStates.removeValue(forKey: window.identity)
+        overlayTraverseStates.removeValue(forKey: window.identity)
     }
 
     private func screen(
